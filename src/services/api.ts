@@ -9,6 +9,11 @@ import type {
 } from '../types/nutrition';
 
 const OFF_CACHE_KEY = 'nutrisenso_off_cache_v1';
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+
+function apiUrl(path: string): string {
+  return `${API_BASE}${path}`;
+}
 
 function readOffCache(): Record<string, OpenFoodFactsProduct> {
   try {
@@ -33,6 +38,69 @@ function writeOffCache(barcode: string, product: OpenFoodFactsProduct) {
   }
 }
 
+function normalizeDirectOffProduct(
+  raw: Record<string, unknown>,
+  fallbackBarcode: string,
+): OpenFoodFactsProduct {
+  const nutriments = (raw.nutriments as Record<string, unknown>) || {};
+  const num = (key: string): number => {
+    const parsed = Number(nutriments[key]);
+    return Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed * 10) / 10 : 0;
+  };
+  const cleanTag = (t: string) =>
+    t
+      .replace(/^[a-z]{2}:/i, '')
+      .replace(/-/g, ' ')
+      .trim()
+      .toLowerCase();
+
+  const rawAllergens = Array.isArray(raw.allergens_tags) ? (raw.allergens_tags as string[]) : [];
+  const rawTraces = Array.isArray(raw.traces_tags) ? (raw.traces_tags as string[]) : [];
+  const novaRaw = Number(raw.nova_group || nutriments['nova-group'] || 0);
+  const nutriScoreRaw =
+    typeof raw.nutriscore_grade === 'string' ? raw.nutriscore_grade.toUpperCase() : '';
+
+  return {
+    barcode: String(raw.code || fallbackBarcode),
+    name: String(raw.product_name_it || raw.product_name || raw.generic_name_it || 'Prodotto').slice(
+      0,
+      180,
+    ),
+    brand: String(raw.brands || '').split(',')[0].trim().slice(0, 120),
+    quantity: String(raw.quantity || ''),
+    servingSize: String(raw.serving_size || ''),
+    imageUrl: String(raw.image_front_small_url || raw.image_front_url || ''),
+    ingredientsText: String(raw.ingredients_text_it || raw.ingredients_text || '').slice(0, 1200),
+    novaGroup: Number.isFinite(novaRaw) && novaRaw >= 1 && novaRaw <= 4 ? novaRaw : 0,
+    nutriScore: ['A', 'B', 'C', 'D', 'E'].includes(nutriScoreRaw) ? nutriScoreRaw : '',
+    carbsPer100g: Math.min(100, num('carbohydrates_100g')),
+    sugarsPer100g: Math.min(100, num('sugars_100g')),
+    fiberPer100g: Math.min(100, num('fiber_100g')),
+    proteinPer100g: Math.min(100, num('proteins_100g')),
+    fatPer100g: Math.min(100, num('fat_100g')),
+    saturatedFatPer100g: Math.min(100, num('saturated-fat_100g')),
+    saltPer100g: Math.min(100, num('salt_100g')),
+    kcalPer100g: Math.round(num('energy-kcal_100g')),
+    allergens: Array.from(new Set(rawAllergens.map(cleanTag).filter(Boolean))),
+    traces: Array.from(new Set(rawTraces.map(cleanTag).filter(Boolean))),
+    categories: String(raw.categories || '').slice(0, 240),
+    source: 'Open Food Facts Italia',
+  };
+}
+
+async function fetchDirectOpenFoodFactsBarcode(clean: string): Promise<OpenFoodFactsProduct> {
+  const url = `https://it.openfoodfacts.org/api/v2/product/${encodeURIComponent(clean)}.json`;
+  const direct = await fetch(url, { headers: { Accept: 'application/json' } });
+  if (!direct.ok) {
+    throw new Error('Prodotto non trovato su Open Food Facts Italia.');
+  }
+  const payload = (await direct.json()) as { status?: number; product?: Record<string, unknown> };
+  if (!payload.product || payload.status === 0) {
+    throw new Error('Codice a barre non presente nel database Open Food Facts Italia.');
+  }
+  return normalizeDirectOffProduct(payload.product, clean);
+}
+
 export async function lookupBarcodeOpenFoodFacts(barcode: string): Promise<OpenFoodFactsProduct> {
   const clean = barcode.replace(/[^0-9]/g, '');
   if (clean.length < 6) {
@@ -48,17 +116,18 @@ export async function lookupBarcodeOpenFoodFacts(barcode: string): Promise<OpenF
   }
 
   try {
-    const res = await fetch(`/api/openfoodfacts/barcode/${encodeURIComponent(clean)}`);
-    if (!res.ok) {
-      const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-      if (cached) return { ...cached, source: 'Cache locale Open Food Facts' };
-      const preset = QUICK_ITALIAN_BARCODES.find((p) => p.barcode === clean);
-      if (preset) return preset.fallback;
-      throw new Error(errBody.error || 'Prodotto non trovato su Open Food Facts Italia.');
+    const res = await fetch(apiUrl(`/api/openfoodfacts/barcode/${encodeURIComponent(clean)}`));
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('application/json')) {
+      const product = (await res.json()) as OpenFoodFactsProduct;
+      writeOffCache(clean, product);
+      return product;
     }
-    const product = (await res.json()) as OpenFoodFactsProduct;
-    writeOffCache(clean, product);
-    return product;
+
+    // Fallback directly to Open Food Facts API (e.g., when hosted statically on GitHub Pages)
+    const directProduct = await fetchDirectOpenFoodFactsBarcode(clean);
+    writeOffCache(clean, directProduct);
+    return directProduct;
   } catch (err) {
     if (cached) return { ...cached, source: 'Cache locale Open Food Facts' };
     const preset = QUICK_ITALIAN_BARCODES.find((p) => p.barcode === clean);
@@ -84,16 +153,33 @@ export async function searchOpenFoodFacts(query: string): Promise<OpenFoodFactsP
     );
   }
 
-  const res = await fetch(`/api/openfoodfacts/search?q=${encodeURIComponent(trimmed)}`);
-  if (!res.ok) {
-    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(errBody.error || 'Ricerca Open Food Facts non disponibile.');
+  try {
+    const res = await fetch(apiUrl(`/api/openfoodfacts/search?q=${encodeURIComponent(trimmed)}`));
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('application/json')) {
+      const data = (await res.json()) as { products: OpenFoodFactsProduct[] };
+      for (const p of data.products) {
+        if (p.barcode) writeOffCache(p.barcode, p);
+      }
+      return data.products;
+    }
+  } catch {
+    // Fall through to direct Open Food Facts API
   }
-  const data = (await res.json()) as { products: OpenFoodFactsProduct[] };
-  for (const p of data.products) {
+
+  const directUrl = `https://it.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(trimmed)}&search_simple=1&action=process&json=1&page_size=10`;
+  const directRes = await fetch(directUrl, { headers: { Accept: 'application/json' } });
+  if (!directRes.ok) {
+    throw new Error('Ricerca Open Food Facts non disponibile.');
+  }
+  const payload = (await directRes.json()) as { products?: Array<Record<string, unknown>> };
+  const products = (payload.products || [])
+    .filter((p) => Boolean(p.product_name_it || p.product_name))
+    .map((p) => normalizeDirectOffProduct(p, String(p.code || '')));
+  for (const p of products) {
     if (p.barcode) writeOffCache(p.barcode, p);
   }
-  return data.products;
+  return products;
 }
 
 export async function sendNutritionChat(params: {
@@ -106,7 +192,7 @@ export async function sendNutritionChat(params: {
   imageMimeType?: string;
   productContext?: OpenFoodFactsProduct | null;
 }): Promise<string> {
-  const res = await fetch('/api/chat', {
+  const res = await fetch(apiUrl('/api/chat'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -138,6 +224,13 @@ export async function sendNutritionChat(params: {
     }),
   });
 
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error(
+      'Il backend AI (/api/chat) non è attivo su hosting statico. Collega il backend gratuito (Render/Cloud Run) tramite VITE_API_BASE_URL.',
+    );
+  }
+
   if (!res.ok) {
     const errBody = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(errBody.error || 'Errore nella comunicazione con il coach nutrizionale.');
@@ -166,7 +259,7 @@ export async function analyzeVisualMeal(params: {
   imageMimeType?: string;
   profile: UserProfile;
 }): Promise<MealAnalysisResult> {
-  const res = await fetch('/api/analyze-meal', {
+  const res = await fetch(apiUrl('/api/analyze-meal'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -183,6 +276,14 @@ export async function analyzeVisualMeal(params: {
       },
     }),
   });
+
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error(
+      'Analisi AI non disponibile su hosting statico: configura VITE_API_BASE_URL o esegui il server Node.js.',
+    );
+  }
+
   if (!res.ok) {
     const errBody = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(errBody.error || 'Impossibile completare l’analisi visiva del pasto.');

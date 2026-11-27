@@ -174,6 +174,19 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '8mb' }));
 
+  // Allow cross-origin calls when frontend is hosted on GitHub Pages and API on Render/Cloud Run
+  app.use('/api', (req: Request, res: Response, next) => {
+    const allowedOrigin = process.env.ALLOWED_ORIGIN || '*';
+    res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
   // Health check
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ status: 'ok', service: 'nutrisenso-api' });

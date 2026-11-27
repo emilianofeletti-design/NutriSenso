@@ -55,7 +55,10 @@ npm run build
 npm run start
 ```
 
-### 4. Deploy Free Consigliato
-- **Frontend + API Node**: Render (Free Web Service), Koyeb o Google Cloud Run (Free Tier).
-- **Database & Auth**: Firebase Spark Plan (gratuito) — applicare `firestore.rules` tramite Firebase CLI (`firebase deploy --only firestore:rules`).
-- **Dati Prodotti**: API ufficiali gratuite di [Open Food Facts Italia](https://it.openfoodfacts.org/).
+### 4. Automazione e Deploy Diretto da GitHub (Gratuito)
+Il repository include già tutti i file pronti per GitHub:
+- **`.github/workflows/ci.yml`**: verifica automaticamente TypeScript, regole di sicurezza Firestore (`eslint`) e build PWA a ogni push su `main`.
+- **`.github/workflows/deploy-pages.yml`**: pubblica direttamente la PWA su **GitHub Pages** (*Settings → Pages → Source: GitHub Actions*). Su GitHub Pages funzionano subito Firebase Auth/Firestore, scanner Open Food Facts (fallback diretto), tabelle offline, diario e grafici glicemici. Per abilitare anche la Chat AI su GitHub Pages, imposta la variabile repository `VITE_API_BASE_URL` con l'URL del backend gratuito.
+- **`render.yaml` (Consigliato per App Completa 100% Free)**: su [Render.com](https://render.com) clicca **New → Blueprint**, seleziona il repository GitHub e inserisci `GEMINI_API_KEY`: pubblica insieme frontend PWA + server Express + Chat AI con HTTPS automatico e deploy continuo a ogni push.
+- **Database & Auth**: Firebase Spark Plan (gratuito) — applicare `firestore.rules` tramite `firebase deploy --only firestore:rules`.
+- **Licenze e Privacy**: consulta `LICENSES.md` e `PRIVACY_AND_CLINICAL_COMPLIANCE.md` prima della diffusione pubblica.
