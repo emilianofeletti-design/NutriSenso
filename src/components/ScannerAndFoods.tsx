@@ -597,7 +597,7 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                     className="flex-1 min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#1E6B4B] text-white text-sm font-semibold px-4 py-2.5 hover:bg-[#17553B] transition-colors"
                   >
                     <MessageSquare className="w-4 h-4" />
-                    <span>Chiedi consiglio in Chat</span>
+                    <span>Valuta nella Guida CREA</span>
                   </button>
                   <button
                     type="button"

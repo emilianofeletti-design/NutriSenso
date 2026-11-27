@@ -35,10 +35,9 @@ jobs:
         with:
           enablement: true
 
-      - name: Build PWA for GitHub Pages
+      - name: Build deterministic PWA for GitHub Pages
         env:
           RAW_BASE_PATH: ${{ steps.pages.outputs.base_path }}
-          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
         run: |
           if [ -z "$RAW_BASE_PATH" ] || [ "$RAW_BASE_PATH" = "/" ]; then
             export VITE_BASE_PATH="/"

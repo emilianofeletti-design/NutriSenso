@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import {
   Activity,
-  Camera,
-  MessageSquare,
+  BookOpen,
   ScanBarcode,
   User as UserIcon,
+  Utensils,
 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ChatWorkspace } from './components/ChatWorkspace';
@@ -16,9 +16,13 @@ import { OfflineIndicator } from './components/PWAControls';
 import { useNutriData } from './hooks/useNutriData';
 import type { NavTab, OpenFoodFactsProduct } from './types/nutrition';
 
-const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { id: 'chat', label: 'Chat', icon: MessageSquare },
-  { id: 'diario', label: 'Diario', icon: Camera },
+const NAV_ITEMS: Array<{
+  id: NavTab;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'chat', label: 'Guida', icon: BookOpen },
+  { id: 'diario', label: 'Diario', icon: Utensils },
   { id: 'scanner', label: 'Scanner', icon: ScanBarcode },
   { id: 'glicemia', label: 'Glicemia', icon: Activity },
   { id: 'profilo', label: 'Profilo', icon: UserIcon },

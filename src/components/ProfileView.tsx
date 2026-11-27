@@ -170,15 +170,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <section className="bg-white rounded-3xl border border-[#E4E9E3] p-5 space-y-3.5">
             <div className="flex items-center gap-2.5">
               <Smartphone className="w-5 h-5 text-[#1E6B4B]" />
-              <h2 className="text-base font-semibold text-[#14241B]">App Mobile & Offline</h2>
+              <h2 className="text-base font-semibold text-[#14241B]">App Mobile PWA & Offline</h2>
             </div>
             <p className="text-xs text-[#4A5B50] leading-relaxed">
-              Installa NutriSenso sulla schermata Home per consultare le tabelle nutrizionali di
-              base e le ultime scansioni anche senza segnale.
+              Installa NutriSenso sulla schermata Home del telefono: si aggiorna da sola, funziona
+              offline e salva i tuoi dati localmente sul dispositivo (il cloud Google è facoltativo).
             </p>
             <PWAInstallButton variant="full" />
             <p className="text-[11px] text-[#6B7C71]">
-              Service Worker Workbox e cache locale Firestore abilitati.
+              Service Worker Workbox e cache locale abilitati.
             </p>
           </section>
 
@@ -193,8 +193,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
             <div className="text-xs text-[#4A5B50] space-y-2 leading-relaxed">
               <p>
-                <strong className="text-[#14241B]">Minimizzazione AI:</strong> le richieste alla
-                chat nutrizionale non includono mai il tuo nome, la tua email o il tuo ID account.
+                <strong className="text-[#14241B]">Elaborazione 100% locale:</strong> nessun
+                modello AI esterno riceve i tuoi pasti, allergeni o glicemie; tutte le regole CREA
+                girano in modo deterministico sul tuo dispositivo.
               </p>
               <p>
                 <strong className="text-[#14241B]">Perimetro clinico (MDR):</strong> app educativa
