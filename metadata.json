@@ -1,0 +1,6 @@
+{
+  "name": "NutriSenso",
+  "description": "PWA italiana per l'alimentazione consapevole basata su linee guida CREA e Ministero della Salute, con chat nutrizionale, diario visivo, scanner Open Food Facts, alert allergeni e diario glicemico CGM.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

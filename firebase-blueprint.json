@@ -1,0 +1,370 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profilo nutrizionale, patologie, allergeni e target glicemici dell'utente.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "conditions": {
+          "type": "array",
+          "description": "Patologie rilevanti (es. diabete_t1, diabete_t2, celiachia, ipertensione)"
+        },
+        "allergens": {
+          "type": "array",
+          "description": "Allergeni e intolleranze da monitorare"
+        },
+        "goals": {
+          "type": "array",
+          "description": "Obiettivi di alimentazione consapevole"
+        },
+        "glycemicTargetMin": {
+          "type": "number"
+        },
+        "glycemicTargetMax": {
+          "type": "number"
+        },
+        "wearableSource": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "consentVersion": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "consentAcceptedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "conditions",
+        "allergens",
+        "goals",
+        "glycemicTargetMin",
+        "glycemicTargetMax",
+        "wearableSource",
+        "consentVersion",
+        "consentAcceptedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MealEntry": {
+      "title": "MealEntry",
+      "description": "Voce del diario visivo dei pasti con valutazione qualitativa CREA, NOVA e carboidrati.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "mealType": {
+          "type": "string",
+          "enum": ["colazione", "pranzo", "cena", "spuntino"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "imageDataUrl": {
+          "type": "string",
+          "maxLength": 350000
+        },
+        "qualityTier": {
+          "type": "string",
+          "enum": ["ottimo", "equilibrato", "occasionale"]
+        },
+        "novaGroup": {
+          "type": "number"
+        },
+        "creaGroups": {
+          "type": "array"
+        },
+        "carbsGrams": {
+          "type": "number"
+        },
+        "fiberGrams": {
+          "type": "number"
+        },
+        "sugarsGrams": {
+          "type": "number"
+        },
+        "glycemicImpact": {
+          "type": "string",
+          "enum": ["basso", "moderato", "alto"]
+        },
+        "satietyLevel": {
+          "type": "number"
+        },
+        "mindfulContext": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "allergenWarnings": {
+          "type": "array"
+        },
+        "aiInsight": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "eatenAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "mealType",
+        "notes",
+        "imageDataUrl",
+        "qualityTier",
+        "novaGroup",
+        "creaGroups",
+        "carbsGrams",
+        "fiberGrams",
+        "sugarsGrams",
+        "glycemicImpact",
+        "satietyLevel",
+        "mindfulContext",
+        "allergenWarnings",
+        "aiInsight",
+        "eatenAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GlucoseReading": {
+      "title": "GlucoseReading",
+      "description": "Rilevazione glicemica da sensore CGM indossabile o inserimento manuale.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "valueMgDl": {
+          "type": "number"
+        },
+        "trend": {
+          "type": "string",
+          "enum": ["stabile", "salita_lenta", "salita_rapida", "discesa_lenta", "discesa_rapida"]
+        },
+        "context": {
+          "type": "string",
+          "enum": ["digiuno", "pre_pasto", "post_pasto_2h", "notturno", "cgm_continuo", "attivita"]
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "carbsContextGrams": {
+          "type": "number"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "recordedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "valueMgDl",
+        "trend",
+        "context",
+        "source",
+        "carbsContextGrams",
+        "note",
+        "recordedAt",
+        "createdAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Messaggio nella conversazione consapevole con il coach nutrizionale.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "assistant"]
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "attachedProductBarcode": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "attachedMealTitle": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "allergenAlert": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "role",
+        "content",
+        "attachedProductBarcode",
+        "attachedMealTitle",
+        "allergenAlert",
+        "createdAt"
+      ]
+    },
+    "ScannedProduct": {
+      "title": "ScannedProduct",
+      "description": "Prodotto scansionato da Open Food Facts salvato nello storico utente.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "barcode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "brand": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "novaGroup": {
+          "type": "number"
+        },
+        "nutriScore": {
+          "type": "string",
+          "maxLength": 4
+        },
+        "carbsPer100g": {
+          "type": "number"
+        },
+        "sugarsPer100g": {
+          "type": "number"
+        },
+        "fiberPer100g": {
+          "type": "number"
+        },
+        "proteinPer100g": {
+          "type": "number"
+        },
+        "saltPer100g": {
+          "type": "number"
+        },
+        "allergensFound": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "barcode",
+        "name",
+        "brand",
+        "novaGroup",
+        "nutriScore",
+        "carbsPer100g",
+        "sugarsPer100g",
+        "fiberPer100g",
+        "proteinPer100g",
+        "saltPer100g",
+        "allergensFound",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Profilo nutrizionale privato di ciascun utente (owner-only)."
+    },
+    "/users/{userId}/meals/{mealId}": {
+      "schema": { "$ref": "#/entities/MealEntry" },
+      "description": "Diario visivo dei pasti di proprietà esclusiva dell'utente."
+    },
+    "/users/{userId}/glucoseReadings/{readingId}": {
+      "schema": { "$ref": "#/entities/GlucoseReading" },
+      "description": "Diario glicemico continuo (CGM/manuale) di proprietà esclusiva dell'utente."
+    },
+    "/users/{userId}/chatMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Cronologia conversazioni nutrizionali dell'utente."
+    },
+    "/users/{userId}/scannedProducts/{productId}": {
+      "schema": { "$ref": "#/entities/ScannedProduct" },
+      "description": "Prodotti scansionati via Open Food Facts salvati dall'utente."
+    }
+  }
+}

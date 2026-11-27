@@ -1,0 +1,292 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net — default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() >= 1 && arr[0].size() <= 60));
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'displayName', 'conditions', 'allergens', 'goals',
+          'glycemicTargetMin', 'glycemicTargetMax', 'wearableSource',
+          'consentVersion', 'consentAcceptedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'displayName', 'conditions', 'allergens', 'goals',
+          'glycemicTargetMin', 'glycemicTargetMax', 'wearableSource',
+          'consentVersion', 'consentAcceptedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.userId is string && data.userId == request.auth.uid && data.userId == userId
+        && isValidId(data.userId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && isBoundedStringList(data.conditions, 12)
+        && isBoundedStringList(data.allergens, 16)
+        && isBoundedStringList(data.goals, 8)
+        && data.glycemicTargetMin is number && data.glycemicTargetMin >= 60 && data.glycemicTargetMin <= 110
+        && data.glycemicTargetMax is number && data.glycemicTargetMax >= 120 && data.glycemicTargetMax <= 240
+        && data.glycemicTargetMax > data.glycemicTargetMin
+        && data.wearableSource is string && data.wearableSource.size() >= 1 && data.wearableSource.size() <= 60
+        && data.consentVersion is string && data.consentVersion.size() <= 20
+        && data.consentAcceptedAt is string && data.consentAcceptedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMealEntry(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'title', 'mealType', 'notes', 'imageDataUrl', 'qualityTier',
+          'novaGroup', 'creaGroups', 'carbsGrams', 'fiberGrams', 'sugarsGrams',
+          'glycemicImpact', 'satietyLevel', 'mindfulContext', 'allergenWarnings',
+          'aiInsight', 'eatenAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'title', 'mealType', 'notes', 'imageDataUrl', 'qualityTier',
+          'novaGroup', 'creaGroups', 'carbsGrams', 'fiberGrams', 'sugarsGrams',
+          'glycemicImpact', 'satietyLevel', 'mindfulContext', 'allergenWarnings',
+          'aiInsight', 'eatenAt', 'createdAt', 'updatedAt'
+        ])
+        && data.userId is string && data.userId == request.auth.uid && data.userId == userId
+        && isValidId(data.userId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.mealType in ['colazione', 'pranzo', 'cena', 'spuntino']
+        && data.notes is string && data.notes.size() <= 1000
+        && data.imageDataUrl is string && data.imageDataUrl.size() <= 350000
+        && data.qualityTier in ['ottimo', 'equilibrato', 'occasionale']
+        && data.novaGroup is number && data.novaGroup >= 1 && data.novaGroup <= 4
+        && isBoundedStringList(data.creaGroups, 8)
+        && data.carbsGrams is number && data.carbsGrams >= 0 && data.carbsGrams <= 400
+        && data.fiberGrams is number && data.fiberGrams >= 0 && data.fiberGrams <= 120
+        && data.sugarsGrams is number && data.sugarsGrams >= 0 && data.sugarsGrams <= 250
+        && data.glycemicImpact in ['basso', 'moderato', 'alto']
+        && data.satietyLevel is number && data.satietyLevel >= 1 && data.satietyLevel <= 5
+        && data.mindfulContext is string && data.mindfulContext.size() <= 60
+        && isBoundedStringList(data.allergenWarnings, 12)
+        && data.aiInsight is string && data.aiInsight.size() <= 1200
+        && data.eatenAt is string && data.eatenAt.size() >= 10 && data.eatenAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGlucoseReading(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'valueMgDl', 'trend', 'context', 'source',
+          'carbsContextGrams', 'note', 'recordedAt', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'valueMgDl', 'trend', 'context', 'source',
+          'carbsContextGrams', 'note', 'recordedAt', 'createdAt'
+        ])
+        && data.userId is string && data.userId == request.auth.uid && data.userId == userId
+        && isValidId(data.userId)
+        && data.valueMgDl is number && data.valueMgDl >= 35 && data.valueMgDl <= 500
+        && data.trend in ['stabile', 'salita_lenta', 'salita_rapida', 'discesa_lenta', 'discesa_rapida']
+        && data.context in ['digiuno', 'pre_pasto', 'post_pasto_2h', 'notturno', 'cgm_continuo', 'attivita']
+        && data.source is string && data.source.size() >= 1 && data.source.size() <= 60
+        && data.carbsContextGrams is number && data.carbsContextGrams >= 0 && data.carbsContextGrams <= 400
+        && data.note is string && data.note.size() <= 300
+        && data.recordedAt is string && data.recordedAt.size() >= 10 && data.recordedAt.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
+    function isValidChatMessage(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'role', 'content', 'attachedProductBarcode',
+          'attachedMealTitle', 'allergenAlert', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'role', 'content', 'attachedProductBarcode',
+          'attachedMealTitle', 'allergenAlert', 'createdAt'
+        ])
+        && data.userId is string && data.userId == request.auth.uid && data.userId == userId
+        && isValidId(data.userId)
+        && data.role in ['user', 'assistant']
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 4000
+        && data.attachedProductBarcode is string && data.attachedProductBarcode.size() <= 40
+        && data.attachedMealTitle is string && data.attachedMealTitle.size() <= 140
+        && data.allergenAlert is string && data.allergenAlert.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    function isValidScannedProduct(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'barcode', 'name', 'brand', 'novaGroup', 'nutriScore',
+          'carbsPer100g', 'sugarsPer100g', 'fiberPer100g', 'proteinPer100g',
+          'saltPer100g', 'allergensFound', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'barcode', 'name', 'brand', 'novaGroup', 'nutriScore',
+          'carbsPer100g', 'sugarsPer100g', 'fiberPer100g', 'proteinPer100g',
+          'saltPer100g', 'allergensFound', 'createdAt'
+        ])
+        && data.userId is string && data.userId == request.auth.uid && data.userId == userId
+        && isValidId(data.userId)
+        && data.barcode is string && data.barcode.size() >= 4 && data.barcode.size() <= 32
+        && data.barcode.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 180
+        && data.brand is string && data.brand.size() <= 120
+        && data.novaGroup is number && data.novaGroup >= 0 && data.novaGroup <= 4
+        && data.nutriScore is string && data.nutriScore.size() <= 4
+        && data.carbsPer100g is number && data.carbsPer100g >= 0 && data.carbsPer100g <= 100
+        && data.sugarsPer100g is number && data.sugarsPer100g >= 0 && data.sugarsPer100g <= 100
+        && data.fiberPer100g is number && data.fiberPer100g >= 0 && data.fiberPer100g <= 100
+        && data.proteinPer100g is number && data.proteinPer100g >= 0 && data.proteinPer100g <= 100
+        && data.saltPer100g is number && data.saltPer100g >= 0 && data.saltPer100g <= 100
+        && isBoundedStringList(data.allergensFound, 16)
+        && data.createdAt is timestamp;
+    }
+
+    // --- /users/{userId} ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update health & nutrition profile preferences and GDPR consent
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'conditions', 'allergens', 'goals',
+            'glycemicTargetMin', 'glycemicTargetMax', 'wearableSource',
+            'consentVersion', 'consentAcceptedAt', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerified() && isValidId(userId) && isOwner(userId);
+
+      // --- /users/{userId}/meals/{mealId} ---
+      match /meals/{mealId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(mealId) && isOwner(userId);
+        allow list: if isSignedIn() && isOwner(userId) && existing().userId == request.auth.uid;
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(mealId)
+          && isOwner(userId)
+          && isValidMealEntry(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(mealId)
+          && isOwner(userId)
+          && isValidMealEntry(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Update mindful reflection & notes on an existing meal
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'notes', 'satietyLevel', 'mindfulContext', 'updatedAt'
+            ])
+          )
+          && parentUserExists(userId);
+
+        allow delete: if isVerified() && isValidId(userId) && isValidId(mealId) && isOwner(userId);
+      }
+
+      // --- /users/{userId}/glucoseReadings/{readingId} ---
+      match /glucoseReadings/{readingId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(readingId) && isOwner(userId);
+        allow list: if isSignedIn() && isOwner(userId) && existing().userId == request.auth.uid;
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(readingId)
+          && isOwner(userId)
+          && isValidGlucoseReading(incoming(), userId)
+          && incoming().createdAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(userId) && isValidId(readingId) && isOwner(userId);
+      }
+
+      // --- /users/{userId}/chatMessages/{messageId} ---
+      match /chatMessages/{messageId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(messageId) && isOwner(userId);
+        allow list: if isSignedIn() && isOwner(userId) && existing().userId == request.auth.uid;
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(messageId)
+          && isOwner(userId)
+          && isValidChatMessage(incoming(), userId)
+          && incoming().createdAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(userId) && isValidId(messageId) && isOwner(userId);
+      }
+
+      // --- /users/{userId}/scannedProducts/{productId} ---
+      match /scannedProducts/{productId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(productId) && isOwner(userId);
+        allow list: if isSignedIn() && isOwner(userId) && existing().userId == request.auth.uid;
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(productId)
+          && isOwner(userId)
+          && isValidScannedProduct(incoming(), userId)
+          && incoming().createdAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(userId) && isValidId(productId) && isOwner(userId);
+      }
+    }
+  }
+}
