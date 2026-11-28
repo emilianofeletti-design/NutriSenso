@@ -17,6 +17,7 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   SCHEMA_LIMITS,
+  type BloodPressureReading,
   type ChatMessage,
   type GlucoseReading,
   type MealEntry,
@@ -41,12 +42,12 @@ function clamp(val: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, num));
 }
 
-function toIso(ts: unknown, fallback?: string): string {
+function toIso(ts: unknown, preferredIso?: string): string {
+  if (typeof preferredIso === 'string' && preferredIso.length >= 10) {
+    return preferredIso;
+  }
   if (ts instanceof Timestamp) {
     return ts.toDate().toISOString();
-  }
-  if (typeof fallback === 'string' && fallback.length >= 10) {
-    return fallback;
   }
   return new Date().toISOString();
 }
@@ -138,7 +139,13 @@ export async function updateUserProfileDoc(uid: string, profile: UserProfile): P
  * GDPR Art. 17 (Diritto alla cancellazione): removes all user subcollections and profile doc.
  */
 export async function deleteAllUserCloudData(uid: string): Promise<void> {
-  const subcollections = ['meals', 'glucoseReadings', 'chatMessages', 'scannedProducts'] as const;
+  const subcollections = [
+    'meals',
+    'glucoseReadings',
+    'bloodPressureReadings',
+    'chatMessages',
+    'scannedProducts',
+  ] as const;
   for (const sub of subcollections) {
     const subPath = `users/${uid}/${sub}`;
     try {
@@ -216,6 +223,55 @@ export async function saveGlucoseToFirestore(uid: string, reading: GlucoseReadin
   }
 }
 
+export async function deleteGlucoseFromFirestore(uid: string, readingId: string): Promise<void> {
+  const path = `users/${uid}/glucoseReadings/${readingId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'glucoseReadings', readingId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function saveBloodPressureToFirestore(
+  uid: string,
+  reading: BloodPressureReading,
+): Promise<void> {
+  const safeId = reading.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 120) || makeSafeDocId('bp');
+  const path = `users/${uid}/bloodPressureReadings/${safeId}`;
+  const diastolic = clamp(Math.round(reading.diastolic), 35, 160);
+  const systolic = Math.max(diastolic + 5, clamp(Math.round(reading.systolic), 60, 260));
+  const pulse =
+    reading.pulse && reading.pulse > 0 ? clamp(Math.round(reading.pulse), 30, 220) : 0;
+
+  try {
+    await setDoc(doc(db, 'users', uid, 'bloodPressureReadings', safeId), {
+      userId: uid,
+      systolic,
+      diastolic,
+      pulse,
+      context: reading.context,
+      arm: reading.arm,
+      note: reading.note.slice(0, SCHEMA_LIMITS.BP_NOTE_MAX),
+      recordedAt: reading.recordedAt.slice(0, 40),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteBloodPressureFromFirestore(
+  uid: string,
+  readingId: string,
+): Promise<void> {
+  const path = `users/${uid}/bloodPressureReadings/${readingId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'bloodPressureReadings', readingId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function saveChatMessageToFirestore(uid: string, msg: ChatMessage): Promise<void> {
   const safeId = msg.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 120) || makeSafeDocId('msg');
   const path = `users/${uid}/chatMessages/${safeId}`;
@@ -267,6 +323,7 @@ export function subscribeUserCollections(
   callbacks: {
     onMeals: (meals: MealEntry[]) => void;
     onGlucose: (readings: GlucoseReading[]) => void;
+    onBloodPressure: (readings: BloodPressureReading[]) => void;
     onChat: (messages: ChatMessage[]) => void;
     onScanned: (products: ScannedProductRecord[]) => void;
   },
@@ -412,9 +469,42 @@ export function subscribeUserCollections(
     },
   );
 
+  const bpPath = `users/${uid}/bloodPressureReadings`;
+  const bpQuery = query(
+    collection(db, 'users', uid, 'bloodPressureReadings'),
+    where('userId', '==', uid),
+    orderBy('createdAt', 'desc'),
+    limit(120),
+  );
+
+  const unsubBloodPressure = onSnapshot(
+    bpQuery,
+    (snap) => {
+      const items: BloodPressureReading[] = snap.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          userId: uid,
+          systolic: Number(data.systolic || 120),
+          diastolic: Number(data.diastolic || 80),
+          pulse: Number(data.pulse || 0),
+          context: data.context || 'mattina_riposo',
+          arm: data.arm === 'destro' ? 'destro' : 'sinistro',
+          note: String(data.note || ''),
+          recordedAt: toIso(data.createdAt, String(data.recordedAt || '')),
+        };
+      });
+      callbacks.onBloodPressure(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, bpPath);
+    },
+  );
+
   return () => {
     unsubMeals();
     unsubGlucose();
+    unsubBloodPressure();
     unsubChat();
     unsubScanned();
   };

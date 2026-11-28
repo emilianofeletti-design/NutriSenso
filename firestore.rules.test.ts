@@ -135,4 +135,14 @@ export const DIRTY_DOZEN_CASES: AdversarialCase[] = [
     payload: { userId: 'alice', content: 'x'.repeat(5000) },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    id: 13,
+    name: 'Out-of-Range Clinical Blood Pressure Value',
+    collectionPath: '/users/alice/bloodPressureReadings/bp_1',
+    operation: 'create',
+    actorUid: 'alice',
+    emailVerified: true,
+    payload: { userId: 'alice', systolic: 400, diastolic: 250 },
+    expected: 'PERMISSION_DENIED',
+  },
 ];

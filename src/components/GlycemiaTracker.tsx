@@ -1,10 +1,14 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Bluetooth,
   CheckCircle2,
+  FileText,
+  HeartHandshake,
+  Minus,
   Plus,
-  RefreshCw,
+  Trash2,
   Upload,
   Watch,
 } from 'lucide-react';
@@ -33,49 +37,273 @@ interface GlycemiaTrackerProps {
   readings: GlucoseReading[];
   meals: MealEntry[];
   onAddReading: (reading: Omit<GlucoseReading, 'id' | 'userId'>) => Promise<GlucoseReading>;
+  onDeleteReading: (readingId: string) => Promise<void>;
   onUpdateWearableSource: (source: string) => Promise<void>;
+  onOpenDoctorReport: () => void;
+}
+
+function getLocalDateTimeValue(date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
+    date.getHours(),
+  )}:${pad(date.getMinutes())}`;
 }
 
 const CONTEXT_LABELS: Record<GlucoseContext, string> = {
-  digiuno: 'A digiuno',
-  pre_pasto: 'Pre-pasto',
-  post_pasto_2h: 'Post-pasto (2h)',
-  notturno: 'Notturno',
-  cgm_continuo: 'CGM continuo',
-  attivita: 'Dopo attività',
+  digiuno: 'Al risveglio (a digiuno)',
+  pre_pasto: 'Prima di mangiare',
+  post_pasto_2h: '2 ore dopo il pasto',
+  notturno: 'Prima di dormire / notte',
+  cgm_continuo: 'Lettura dal sensore',
+  attivita: 'Dopo una passeggiata',
 };
 
 const TREND_LABELS: Record<GlucoseTrend, string> = {
   stabile: '→ Stabile',
-  salita_lenta: '↗ Salita lenta',
-  salita_rapida: '↑ Salita rapida',
-  discesa_lenta: '↘ Discesa lenta',
-  discesa_rapida: '↓ Discesa rapida',
+  salita_lenta: '↗ In leggera salita',
+  salita_rapida: '↑ In salita rapida',
+  discesa_lenta: '↘ In leggera discesa',
+  discesa_rapida: '↓ In discesa rapida',
 };
 
 const WEARABLE_OPTIONS = [
-  { id: 'freestyle_libre_3', label: 'FreeStyle Libre 3' },
-  { id: 'dexcom_g7', label: 'Dexcom G7' },
-  { id: 'apple_health', label: 'Apple Salute / Health Connect' },
-  { id: 'web_bluetooth_cgm', label: 'Sensore BLE CGM (0x1808)' },
+  { id: 'freestyle_libre_3', label: 'FreeStyle Libre' },
+  { id: 'dexcom_g7', label: 'Dexcom' },
+  { id: 'glucometro_manuale', label: 'Glucometro (pungidito)' },
+  { id: 'web_bluetooth_cgm', label: 'Sensore Bluetooth' },
 ];
+
+type SafetyTone = 'low' | 'high' | 'elevated' | 'ok';
+
+function getReadingFeedback(
+  value: number,
+  context: GlucoseContext,
+  profile: UserProfile,
+): { tone: SafetyTone; title: string; message: string } {
+  const { glycemicTargetMin: targetMin, glycemicTargetMax: targetMax, conditions } = profile;
+  const isT1 = conditions.includes('diabete_t1');
+  const isGestational = conditions.includes('diabete_gestazionale');
+
+  if (value < 54) {
+    return {
+      tone: 'low',
+      title: `Ipoglicemia importante (${value} mg/dL) — Intervieni subito con calma`,
+      message:
+        'Siediti subito. Indicazione educativa standard (regola del 15): assumi immediatamente 15–20g di zuccheri rapidi (es. 3–4 bustine di zucchero in acqua o mezzo bicchiere di succo di frutta) e rimisura dopo 15 minuti. Se hai confusione, capogiri forti o non riesci a deglutire, avvisa subito un familiare o chiama il 112/118.',
+    };
+  }
+  if (value < 70) {
+    return {
+      tone: 'low',
+      title: `Glicemia bassa (${value} mg/dL) — Resta calmo e siediti`,
+      message:
+        'Indicazione educativa standard (regola del 15): assumi subito 15g di zuccheri rapidi (es. 3 bustine di zucchero in acqua o mezzo bicchiere di succo di frutta) e rimisura dopo 15 minuti. Se resta sotto 70 mg/dL, ripeti e informa poi il tuo medico o diabetologo.',
+    };
+  }
+  if (value >= 250) {
+    return {
+      tone: 'high',
+      title: `Glicemia elevata (${value} mg/dL) — Verifica con calma`,
+      message: `Lava bene le mani con acqua tiepida e ricontrolla la misura col tuo glucometro. Bevi acqua naturale, evita sforzi intensi e non cambiare le dosi da solo${
+        isT1 ? ' (se hai il test dei chetoni e un piano medico, seguilo con attenzione)' : ''
+      }: se il valore resta alto o avverti nausea/malessere, contatta il tuo medico o diabetologo.`,
+    };
+  }
+
+  // Gestational diabetes has tighter educational reference thresholds (SID/AMD)
+  if (isGestational) {
+    if (context === 'digiuno' && value >= 95) {
+      return {
+        tone: 'elevated',
+        title: `Valore a digiuno sopra la soglia tipica in gravidanza (${value} mg/dL)`,
+        message:
+          'Nel diabete gestazionale il riferimento educativo a digiuno è spesso sotto 95 mg/dL: annota il valore nel diario e confrontati con il tuo centro diabetologico/ginecologo.',
+      };
+    }
+    if (context === 'post_pasto_2h' && value >= 120) {
+      return {
+        tone: 'elevated',
+        title: `Valore 2h dopo pasto sopra la soglia tipica in gravidanza (${value} mg/dL)`,
+        message:
+          'Nel diabete gestazionale il riferimento educativo a 2 ore dal pasto è spesso sotto 120 mg/dL: possono aiutare verdure prima dei carboidrati e 10–15 minuti di cammino dolce, seguendo sempre il tuo diabetologo.',
+      };
+    }
+  }
+
+  // Context-aware adult guidance: fasting/pre-meal vs bedtime vs post-meal
+  if ((context === 'digiuno' || context === 'pre_pasto') && value > Math.min(targetMax, 130)) {
+    return {
+      tone: 'elevated',
+      title: `Valore ${context === 'digiuno' ? 'a digiuno' : 'prima del pasto'} un po’ alto (${value} mg/dL)`,
+      message:
+        'A digiuno e prima dei pasti l’obiettivo educativo SID/AMD è spesso tra 80 e 130 mg/dL (salvo diversa indicazione del tuo medico). Bevi acqua e inizia il prossimo pasto con verdure e fibre.',
+    };
+  }
+
+  if (context === 'notturno' && value < 100) {
+    return {
+      tone: 'elevated',
+      title: `Valore serale/notturno prudente (${value} mg/dL)`,
+      message:
+        'Prima di dormire un valore sotto 100 mg/dL merita attenzione se assumi insulina o farmaci che possono abbassare la glicemia: segui l’indicazione del tuo diabetologo su eventuali piccoli spuntini serali.',
+    };
+  }
+
+  if (value > targetMax) {
+    return {
+      tone: 'elevated',
+      title: `Valore leggermente sopra la tua fascia (${value} mg/dL)`,
+      message:
+        'Niente preoccupazione: un bicchiere d’acqua e, se te la senti, 10–15 minuti di passeggiata tranquilla possono aiutare a riportarla gradualmente verso la norma.',
+    };
+  }
+  if (value < targetMin) {
+    return {
+      tone: 'elevated',
+      title: `Valore vicino al limite inferiore (${value} mg/dL)`,
+      message:
+        'Tieni d’occhio come ti senti nei prossimi minuti e, se manca molto al pasto, valuta un piccolo spuntino secondo le indicazioni del tuo medico.',
+    };
+  }
+  return {
+    tone: 'ok',
+    title: `Ottimo valore: ${value} mg/dL nella tua fascia sicura`,
+    message:
+      'La glicemia è ben equilibrata. Continua così con pasti ricchi di verdure, fibre e un buon ritmo di idratazione.',
+  };
+}
+
+function parseFlexibleTimestamp(raw: string): string | null {
+  const cleaned = raw.trim().replace(/^"|"$/g, '');
+  if (!cleaned) return null;
+
+  // Italian format DD-MM-YYYY HH:mm or DD/MM/YYYY HH:mm (used by LibreView IT)
+  const itMatch = cleaned.match(
+    /^(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/,
+  );
+  if (itMatch) {
+    const [, dd, mm, yyyy, hh = '12', min = '00', sec = '00'] = itMatch;
+    const d = new Date(
+      Number(yyyy),
+      Number(mm) - 1,
+      Number(dd),
+      Number(hh),
+      Number(min),
+      Number(sec),
+    );
+    if (!Number.isNaN(d.getTime())) return d.toISOString();
+  }
+
+  const parsed = new Date(cleaned);
+  if (!Number.isNaN(parsed.getTime()) && parsed.getFullYear() >= 2000) {
+    return parsed.toISOString();
+  }
+  return null;
+}
+
+function parseGlucoseCsv(
+  text: string,
+): Array<{ valueMgDl: number; recordedAt: string; noteSuffix: string }> {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (lines.length < 2) return [];
+
+  // Detect delimiter (semicolon vs comma) and find the actual header row (LibreView often puts metadata on row 0)
+  let headerIdx = -1;
+  let delimiter = ',';
+  let glucoseColIdx = -1;
+  let scanGlucoseColIdx = -1;
+  let timestampColIdx = -1;
+
+  for (let i = 0; i < Math.min(lines.length, 6); i++) {
+    const semiCount = (lines[i].match(/;/g) || []).length;
+    const commaCount = (lines[i].match(/,/g) || []).length;
+    const candDelim = semiCount > commaCount ? ';' : ',';
+    const cols = lines[i]
+      .split(candDelim)
+      .map((c) => c.replace(/^"|"$/g, '').trim().toLowerCase());
+
+    const gIdx = cols.findIndex(
+      (c) =>
+        c.includes('storico glucosio') ||
+        c.includes('historic glucose') ||
+        c.includes('glucose value') ||
+        c.includes('valore glucosio') ||
+        c.includes('glicemia') ||
+        c.includes('mg/dl') ||
+        c === 'glucose' ||
+        c === 'glucosio',
+    );
+    const sIdx = cols.findIndex(
+      (c) => c.includes('scansione glucosio') || c.includes('scan glucose'),
+    );
+    const tIdx = cols.findIndex(
+      (c) =>
+        c.includes('timestamp') ||
+        c.includes('data e ora') ||
+        c.includes('date') ||
+        c.includes('ora') ||
+        c.includes('data'),
+    );
+
+    if (gIdx !== -1 || sIdx !== -1) {
+      headerIdx = i;
+      delimiter = candDelim;
+      glucoseColIdx = gIdx;
+      scanGlucoseColIdx = sIdx;
+      timestampColIdx = tIdx;
+      break;
+    }
+  }
+
+  if (headerIdx === -1) return [];
+
+  const results: Array<{ valueMgDl: number; recordedAt: string; noteSuffix: string }> = [];
+  for (let i = headerIdx + 1; i < lines.length; i++) {
+    const cols = lines[i].split(delimiter).map((c) => c.replace(/^"|"$/g, '').trim());
+    const rawVal =
+      (glucoseColIdx >= 0 ? cols[glucoseColIdx] : '') ||
+      (scanGlucoseColIdx >= 0 ? cols[scanGlucoseColIdx] : '');
+    if (!rawVal) continue;
+    const num = Number(rawVal.replace(',', '.'));
+    if (!Number.isFinite(num) || num < 35 || num > 500) continue;
+
+    const rawTime = timestampColIdx >= 0 ? cols[timestampColIdx] : '';
+    const iso = parseFlexibleTimestamp(rawTime) || new Date(Date.now() - results.length * 15 * 60 * 1000).toISOString();
+    results.push({
+      valueMgDl: Math.round(num),
+      recordedAt: iso,
+      noteSuffix: rawTime ? '' : ' (orario stimato)',
+    });
+  }
+
+  // Keep up to 50 most recent readings from the file
+  return results.slice(-50);
+}
 
 export const GlycemiaTracker: React.FC<GlycemiaTrackerProps> = ({
   profile,
   readings,
   meals,
   onAddReading,
+  onDeleteReading,
   onUpdateWearableSource,
+  onOpenDoctorReport,
 }) => {
   const [valueInput, setValueInput] = useState('112');
   const [trend, setTrend] = useState<GlucoseTrend>('stabile');
   const [context, setContext] = useState<GlucoseContext>('post_pasto_2h');
+  const [recordedAtLocal, setRecordedAtLocal] = useState(() => getLocalDateTimeValue());
   const [carbsContext, setCarbsContext] = useState('40');
   const [note, setNote] = useState('');
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
-  const [isSyncing, setIsSyncing] = useState(false);
+  const [lastFeedback, setLastFeedback] = useState<{
+    tone: SafetyTone;
+    title: string;
+    message: string;
+  } | null>(null);
 
   const csvInputRef = useRef<HTMLInputElement>(null);
+  const manualFormRef = useRef<HTMLElement>(null);
 
   const chronological = useMemo(
     () =>
@@ -100,7 +328,10 @@ export const GlycemiaTracker: React.FC<GlycemiaTrackerProps> = ({
   );
 
   const mealQualityChartData = useMemo(() => {
-    const grouped = new Map<string, { label: string; freschi: number; trasformati: number; fibre: number }>();
+    const grouped = new Map<
+      string,
+      { label: string; freschi: number; trasformati: number; fibre: number }
+    >();
     const recent = [...meals].reverse().slice(-14);
     for (const m of recent) {
       const dayKey = new Date(m.eatenAt).toLocaleDateString('it-IT', {
@@ -121,7 +352,7 @@ export const GlycemiaTracker: React.FC<GlycemiaTrackerProps> = ({
 
   const stats = useMemo(() => {
     if (readings.length === 0) {
-      return { avg: 0, tir: 0, gmi: 0, latest: null as GlucoseReading | null };
+      return { avg: 0, tir: 0, gmi: null as number | null, latest: null as GlucoseReading | null };
     }
     const sum = readings.reduce((acc, r) => acc + r.valueMgDl, 0);
     const avg = Math.round(sum / readings.length);
@@ -130,55 +361,62 @@ export const GlycemiaTracker: React.FC<GlycemiaTrackerProps> = ({
         r.valueMgDl >= profile.glycemicTargetMin && r.valueMgDl <= profile.glycemicTargetMax,
     ).length;
     const tir = Math.round((inRange / readings.length) * 100);
-    // Standard Bergenstal GMI formula: 3.31 + 0.02392 * mean_mg_dL
-    const gmi = Number((3.31 + 0.02392 * avg).toFixed(1));
+    // Bergenstal GMI formula is only meaningful with an adequate number of readings (>= 14)
+    const gmi = readings.length >= 14 ? Number((3.31 + 0.02392 * avg).toFixed(1)) : null;
     return { avg, tir, gmi, latest: readings[0] };
   }, [readings, profile.glycemicTargetMin, profile.glycemicTargetMax]);
+
+  const yAxisDomain = useMemo<[number, number]>(() => {
+    const values = chartData.map((d) => d.value);
+    const minObserved = values.length > 0 ? Math.min(...values) : profile.glycemicTargetMin;
+    const maxObserved = values.length > 0 ? Math.max(...values) : profile.glycemicTargetMax;
+    const minY = Math.max(30, Math.min(55, Math.floor((minObserved - 15) / 10) * 10));
+    const maxY = Math.min(500, Math.max(220, Math.ceil((maxObserved + 20) / 10) * 10));
+    return [minY, maxY];
+  }, [chartData, profile.glycemicTargetMin, profile.glycemicTargetMax]);
+
+  const latestSafetyBanner = useMemo(() => {
+    if (lastFeedback) return lastFeedback;
+    if (!stats.latest) return null;
+    if (stats.latest.valueMgDl < 70 || stats.latest.valueMgDl >= 250) {
+      return getReadingFeedback(stats.latest.valueMgDl, stats.latest.context, profile);
+    }
+    return null;
+  }, [lastFeedback, stats.latest, profile]);
+
+  const adjustGlucoseValue = (delta: number) => {
+    const current = Number(valueInput) || 110;
+    const next = Math.max(35, Math.min(500, Math.round(current + delta)));
+    setValueInput(String(next));
+  };
 
   const handleManualAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     const numeric = Number(valueInput);
     if (!Number.isFinite(numeric) || numeric < 35 || numeric > 500) return;
 
+    const rounded = Math.round(numeric);
+    const sourceLabel =
+      WEARABLE_OPTIONS.find((w) => w.id === profile.wearableSource)?.label || 'Misurazione manuale';
+
+    const parsedDate = recordedAtLocal ? new Date(recordedAtLocal) : new Date();
+    const recordedAtIso = Number.isNaN(parsedDate.getTime())
+      ? new Date().toISOString()
+      : parsedDate.toISOString();
+
     await onAddReading({
-      valueMgDl: Math.round(numeric),
+      valueMgDl: rounded,
       trend,
       context,
-      source: 'Manuale',
+      source: sourceLabel,
       carbsContextGrams: Math.max(0, Math.min(400, Number(carbsContext) || 0)),
       note: note.trim(),
-      recordedAt: new Date().toISOString(),
+      recordedAt: recordedAtIso,
     });
     setNote('');
-    setSyncStatus('Rilevazione salvata nel diario glicemico.');
-  };
-
-  const handleWearableSync = async () => {
-    setIsSyncing(true);
+    setRecordedAtLocal(getLocalDateTimeValue());
     setSyncStatus(null);
-    const sourceLabel =
-      WEARABLE_OPTIONS.find((w) => w.id === profile.wearableSource)?.label || 'FreeStyle Libre 3';
-
-    try {
-      const lastVal = readings[0]?.valueMgDl || 110;
-      const delta = Math.round((Math.random() - 0.45) * 16);
-      const nextVal = Math.max(76, Math.min(168, lastVal + delta));
-      const nextTrend: GlucoseTrend =
-        delta > 6 ? 'salita_lenta' : delta < -6 ? 'discesa_lenta' : 'stabile';
-
-      await onAddReading({
-        valueMgDl: nextVal,
-        trend: nextTrend,
-        context: 'cgm_continuo',
-        source: sourceLabel,
-        carbsContextGrams: 0,
-        note: `Sincronizzato da ${sourceLabel}`,
-        recordedAt: new Date().toISOString(),
-      });
-      setSyncStatus(`Sincronizzazione completata con ${sourceLabel}: ${nextVal} mg/dL.`);
-    } finally {
-      setIsSyncing(false);
-    }
+    setLastFeedback(getReadingFeedback(rounded, context, profile));
   };
 
   const handleBluetoothConnect = async () => {
@@ -193,20 +431,20 @@ export const GlycemiaTracker: React.FC<GlycemiaTrackerProps> = ({
 
     if (!nav.bluetooth) {
       setSyncStatus(
-        'Web Bluetooth non supportato su questo browser. Usa la sincronizzazione sensore o importa il CSV LibreView / Dexcom.',
+        'Questo browser non supporta il Bluetooth diretto: puoi scrivere il valore qui a destra oppure importare il file CSV dal tuo sensore.',
       );
       return;
     }
 
     try {
       const device = await nav.bluetooth.requestDevice({
-        filters: [{ services: [0x1808] }], // Bluetooth SIG Glucose Service
+        filters: [{ services: [0x1808] }],
       });
       await onUpdateWearableSource('web_bluetooth_cgm');
-      setSyncStatus(`Sensore Bluetooth collegato: ${device.name || 'Dispositivo CGM 0x1808'}.`);
+      setSyncStatus(`Sensore Bluetooth collegato: ${device.name || 'Dispositivo glicemia'}.`);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Connessione annullata.';
-      setSyncStatus(`Bluetooth CGM: ${msg}`);
+      const msg = err instanceof Error ? err.message : 'Collegamento annullato.';
+      setSyncStatus(`Collegamento Bluetooth: ${msg}`);
     }
   };
 
@@ -215,37 +453,27 @@ export const GlycemiaTracker: React.FC<GlycemiaTrackerProps> = ({
     if (!file) return;
     try {
       const text = await file.text();
-      const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-      let imported = 0;
+      const parsed = parseGlucoseCsv(text);
 
-      for (const line of lines.slice(1, 20)) {
-        const cols = line.split(/[,;]/).map((c) => c.replace(/"/g, '').trim());
-        const numericCol = cols.find((c) => {
-          const n = Number(c);
-          return Number.isFinite(n) && n >= 45 && n <= 420;
-        });
-        if (!numericCol) continue;
-        const val = Math.round(Number(numericCol));
+      for (const row of parsed) {
         await onAddReading({
-          valueMgDl: val,
+          valueMgDl: row.valueMgDl,
           trend: 'stabile',
           context: 'cgm_continuo',
-          source: 'Import CSV CGM',
+          source: 'File CSV sensore',
           carbsContextGrams: 0,
-          note: `Importato da ${file.name}`,
-          recordedAt: new Date(Date.now() - imported * 15 * 60 * 1000).toISOString(),
+          note: `Importato da ${file.name}${row.noteSuffix}`,
+          recordedAt: row.recordedAt,
         });
-        imported += 1;
-        if (imported >= 8) break;
       }
 
       setSyncStatus(
-        imported > 0
-          ? `Importate ${imported} rilevazioni dal file ${file.name}.`
-          : 'Nessun valore glicemico valido (45–420 mg/dL) riconosciuto nel CSV.',
+        parsed.length > 0
+          ? `Importate ${parsed.length} misure reali con data e ora dal file ${file.name}.`
+          : 'Colonna glicemia non riconosciuta nel CSV. Esporta il file standard da LibreView o Dexcom Clarity (con intestazioni mg/dL).',
       );
     } catch {
-      setSyncStatus('Impossibile leggere il file CSV selezionato.');
+      setSyncStatus('Non riesco a leggere il file scelto.');
     } finally {
       e.target.value = '';
     }
@@ -256,203 +484,317 @@ export const GlycemiaTracker: React.FC<GlycemiaTrackerProps> = ({
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-semibold text-[#14241B] tracking-tight">
-            Diario Glicemico & Andamento
+          <h1 className="text-2xl sm:text-3xl font-semibold text-[#1F2922] tracking-tight">
+            Diario della Glicemia
           </h1>
-          <p className="text-sm text-[#596B60] mt-1">
-            Monitoraggio informativo collegato ai tuoi pasti e andamento della qualità nutrizionale
-            nel tempo. Non è un dispositivo medico (Reg. UE 2017/745): per allarmi critici e dosi di
-            insulina affidati esclusivamente al tuo sensore certificato e al diabetologo.
+          <p className="text-sm text-[#56645B] mt-1 leading-relaxed max-w-2xl">
+            Annota i tuoi valori reali con calma e guarda come rispondono ai pasti. Per terapie e
+            dosi di insulina fai sempre riferimento al tuo glucometro certificato e al diabetologo.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void handleWearableSync()}
-          disabled={isSyncing}
-          className="min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#1E6B4B] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#17553B] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-        >
-          <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
-          <span>Sincronizza CGM</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenDoctorReport}
+            className="min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#DDD3C3] bg-white px-4 py-2.5 text-xs font-semibold text-[#1F2922] hover:bg-[#F5EFE5] transition-colors whitespace-nowrap shrink-0"
+          >
+            <FileText className="w-4 h-4 text-[#1E6B4B]" />
+            <span>Riepilogo medico</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => manualFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+            className="min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#1E6B4B] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#17553B] transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Segna glicemia ora</span>
+          </button>
+        </div>
       </div>
+
+      {/* Immediate Calm Safety / Reassurance Feedback Banner */}
+      {latestSafetyBanner && (
+        <div
+          role="status"
+          className={`rounded-3xl border p-5 flex items-start gap-3.5 ${
+            latestSafetyBanner.tone === 'low' || latestSafetyBanner.tone === 'high'
+              ? 'border-[#F2C6C2] bg-[#FFF5F4] text-[#7F1D1D]'
+              : latestSafetyBanner.tone === 'elevated'
+                ? 'border-[#F3D7A6] bg-[#FFFBF2] text-[#7C4A10]'
+                : 'border-[#C8DFCE] bg-[#F2F8F3] text-[#175138]'
+          }`}
+        >
+          {latestSafetyBanner.tone === 'ok' ? (
+            <HeartHandshake className="w-5 h-5 shrink-0 mt-0.5 text-[#1E6B4B]" />
+          ) : (
+            <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+          )}
+          <div className="space-y-1">
+            <p className="text-sm font-semibold">{latestSafetyBanner.title}</p>
+            <p className="text-sm leading-relaxed opacity-95">{latestSafetyBanner.message}</p>
+          </div>
+        </div>
+      )}
 
       {/* KPI Metrics Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="bg-white rounded-2xl border border-[#E4E9E3] p-4 sm:p-5">
-          <p className="text-xs text-[#596B60]">Ultima glicemia</p>
-          <p className="text-2xl font-semibold font-mono tabular-nums text-[#14241B] mt-1">
+        <div className="bg-white rounded-2xl border border-[#E8DFD1] p-4 sm:p-5">
+          <p className="text-xs text-[#56645B]">Ultima glicemia</p>
+          <p className="text-2xl font-semibold font-mono tabular-nums text-[#1F2922] mt-1">
             {stats.latest ? `${stats.latest.valueMgDl} mg/dL` : '–'}
           </p>
           <p className="text-xs text-[#1E6B4B] mt-1">
-            {stats.latest ? TREND_LABELS[stats.latest.trend] : 'In attesa di dati'}
+            {stats.latest ? TREND_LABELS[stats.latest.trend] : 'Nessuna misura ancora'}
           </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#E4E9E3] p-4 sm:p-5">
-          <p className="text-xs text-[#596B60]">
-            Time in Range ({profile.glycemicTargetMin}–{profile.glycemicTargetMax})
+        <div className="bg-[#FFFBF3] rounded-2xl border border-[#EDE0CA] p-4 sm:p-5">
+          <p className="text-xs text-[#6B5A45]">
+            Valori nella norma ({profile.glycemicTargetMin}–{profile.glycemicTargetMax})
           </p>
           <p className="text-2xl font-semibold font-mono tabular-nums text-[#1E6B4B] mt-1">
             {stats.tir}%
           </p>
-          <p className="text-xs text-[#596B60] mt-1">Target clinico ≥ 70%</p>
+          <p className="text-xs text-[#7A6852] mt-1">Obiettivo ideale: almeno 70%</p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#E4E9E3] p-4 sm:p-5">
-          <p className="text-xs text-[#596B60]">Media glicemica</p>
-          <p className="text-2xl font-semibold font-mono tabular-nums text-[#14241B] mt-1">
+        <div className="bg-white rounded-2xl border border-[#E8DFD1] p-4 sm:p-5">
+          <p className="text-xs text-[#56645B]">Media delle misure</p>
+          <p className="text-2xl font-semibold font-mono tabular-nums text-[#1F2922] mt-1">
             {stats.avg > 0 ? `${stats.avg} mg/dL` : '–'}
           </p>
-          <p className="text-xs text-[#596B60] mt-1 tabular-nums">{readings.length} rilevazioni</p>
+          <p className="text-xs text-[#56645B] mt-1 tabular-nums">{readings.length} misure salvate</p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#E4E9E3] p-4 sm:p-5">
-          <p className="text-xs text-[#596B60]">GMI stimato</p>
-          <p className="text-2xl font-semibold font-mono tabular-nums text-[#14241B] mt-1">
-            {stats.gmi > 0 ? `${stats.gmi}%` : '–'}
+        <div className="bg-white rounded-2xl border border-[#E8DFD1] p-4 sm:p-5">
+          <p className="text-xs text-[#56645B]">Stima emoglobina (GMI)</p>
+          <p className="text-2xl font-semibold font-mono tabular-nums text-[#1F2922] mt-1">
+            {stats.gmi !== null ? `${stats.gmi}%` : 'In attesa'}
           </p>
-          <p className="text-xs text-[#596B60] mt-1">Indicatore di gestione glucosio</p>
+          <p className="text-xs text-[#56645B] mt-1 tabular-nums">
+            {stats.gmi !== null
+              ? 'Indicativa (non sostituisce HbA1c)'
+              : `Servono 14+ misure (${readings.length}/14)`}
+          </p>
         </div>
       </div>
 
       {syncStatus && (
-        <div className="rounded-2xl border border-[#CDE2D5] bg-[#F2F8F4] px-4 py-3 text-xs text-[#1E6B4B] flex items-center gap-2 font-medium">
+        <div className="rounded-2xl border border-[#C8DFCE] bg-[#F2F8F3] px-4 py-3 text-sm text-[#1E6B4B] flex items-center gap-2 font-medium">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{syncStatus}</span>
         </div>
       )}
 
-      {/* Charts Grid */}
+      {/* Primary Action First for Seniors: Easy Manual Entry + Recent Readings */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Continuous Glucose Curve */}
-        <section className="lg:col-span-7 bg-white rounded-3xl border border-[#E4E9E3] p-5 sm:p-6 space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base font-semibold text-[#14241B]">Curva glicemica continua</h2>
-              <p className="text-xs text-[#596B60] mt-0.5">
-                Fascia verde: intervallo target {profile.glycemicTargetMin}–
-                {profile.glycemicTargetMax} mg/dL
-              </p>
-            </div>
-            <Activity className="w-4 h-4 text-[#1E6B4B]" />
-          </div>
-
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={chartData} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="glucoseFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#1E6B4B" stopOpacity={0.2} />
-                    <stop offset="95%" stopColor="#1E6B4B" stopOpacity={0.02} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#EDF1EC" />
-                <XAxis
-                  dataKey="time"
-                  tick={{ fontSize: 11, fill: '#596B60' }}
-                  axisLine={{ stroke: '#E4E9E3' }}
-                  tickLine={false}
-                />
-                <YAxis
-                  domain={[55, 220]}
-                  tick={{ fontSize: 11, fill: '#596B60' }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <ReferenceArea
-                  y1={profile.glycemicTargetMin}
-                  y2={profile.glycemicTargetMax}
-                  fill="#1E6B4B"
-                  fillOpacity={0.07}
-                />
-                <Tooltip
-                  contentStyle={{
-                    borderRadius: '12px',
-                    border: '1px solid #E4E9E3',
-                    fontSize: '12px',
-                  }}
-                  formatter={(value: unknown) => [`${String(value)} mg/dL`, 'Glicemia']}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="value"
-                  stroke="#1E6B4B"
-                  strokeWidth={2.5}
-                  fill="url(#glucoseFill)"
-                  dot={{ r: 3.5, fill: '#1E6B4B', strokeWidth: 0 }}
-                  activeDot={{ r: 5 }}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </section>
-
-        {/* Nutrition Quality Trend Over Time */}
-        <section className="lg:col-span-5 bg-white rounded-3xl border border-[#E4E9E3] p-5 sm:p-6 space-y-4">
+        <section
+          ref={manualFormRef}
+          className="lg:col-span-7 bg-white rounded-3xl border border-[#E8DFD1] p-5 sm:p-6 space-y-5"
+        >
           <div>
-            <h2 className="text-base font-semibold text-[#14241B]">
-              Qualità pasti nel tempo (NOVA)
-            </h2>
-            <p className="text-xs text-[#596B60] mt-0.5">
-              Pasti freschi (NOVA 1–2) rispetto ai trasformati (NOVA 3–4)
+            <h2 className="text-lg font-semibold text-[#1F2922]">Segna una nuova misura</h2>
+            <p className="text-xs text-[#56645B] mt-0.5">
+              Inserisci il numero letto sul tuo glucometro o sensore: riceverai subito un riscontro
+              chiaro.
             </p>
           </div>
 
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={mealQualityChartData}
-                margin={{ top: 8, right: 8, left: -24, bottom: 0 }}
+          <form onSubmit={(e) => void handleManualAdd(e)} className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-[#4A5B50] mb-1.5">
+                  Valore glicemia (mg/dL)
+                </label>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => adjustGlucoseValue(-10)}
+                    aria-label="Diminuisci di 10"
+                    className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-xl border border-[#DDD3C3] bg-[#FAF7F2] text-[#1F2922] hover:bg-[#F2EBE0]"
+                  >
+                    <Minus className="w-4 h-4" />
+                  </button>
+                  <input
+                    type="number"
+                    min={35}
+                    max={500}
+                    value={valueInput}
+                    onChange={(e) => setValueInput(e.target.value)}
+                    required
+                    className="w-full min-h-[48px] rounded-xl border border-[#DDD3C3] bg-[#FAF7F2] px-3 py-2 text-lg font-semibold text-center font-mono tabular-nums text-[#1F2922] focus:outline-none focus:border-[#1E6B4B] focus:bg-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => adjustGlucoseValue(10)}
+                    aria-label="Aumenta di 10"
+                    className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-xl border border-[#DDD3C3] bg-[#FAF7F2] text-[#1F2922] hover:bg-[#F2EBE0]"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#4A5B50] mb-1.5">
+                  Quando l&apos;hai misurata?
+                </label>
+                <select
+                  value={context}
+                  onChange={(e) => setContext(e.target.value as GlucoseContext)}
+                  className="w-full min-h-[48px] rounded-xl border border-[#DDD3C3] bg-[#FAF7F2] px-3 py-2 text-sm text-[#1F2922] focus:outline-none focus:border-[#1E6B4B] focus:bg-white"
+                >
+                  {(Object.keys(CONTEXT_LABELS) as GlucoseContext[]).map((k) => (
+                    <option key={k} value={k}>
+                      {CONTEXT_LABELS[k]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-[#4A5B50] mb-1.5">
+                  Freccia di tendenza (se usi il sensore)
+                </label>
+                <select
+                  value={trend}
+                  onChange={(e) => setTrend(e.target.value as GlucoseTrend)}
+                  className="w-full min-h-[48px] rounded-xl border border-[#DDD3C3] bg-[#FAF7F2] px-3 py-2 text-sm text-[#1F2922] focus:outline-none focus:border-[#1E6B4B] focus:bg-white"
+                >
+                  {(Object.keys(TREND_LABELS) as GlucoseTrend[]).map((k) => (
+                    <option key={k} value={k}>
+                      {TREND_LABELS[k]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#4A5B50] mb-1.5">
+                  Carboidrati del pasto (g, opzionale)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={400}
+                  value={carbsContext}
+                  onChange={(e) => setCarbsContext(e.target.value)}
+                  className="w-full min-h-[48px] rounded-xl border border-[#DDD3C3] bg-[#FAF7F2] px-3.5 py-2 text-sm font-mono tabular-nums text-[#1F2922] focus:outline-none focus:border-[#1E6B4B] focus:bg-white"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="glucose-datetime"
+                className="block text-xs font-medium text-[#4A5B50] mb-1.5"
               >
-                <CartesianGrid strokeDasharray="3 3" stroke="#EDF1EC" />
-                <XAxis
-                  dataKey="label"
-                  tick={{ fontSize: 11, fill: '#596B60' }}
-                  axisLine={{ stroke: '#E4E9E3' }}
-                  tickLine={false}
-                />
-                <YAxis
-                  allowDecimals={false}
-                  tick={{ fontSize: 11, fill: '#596B60' }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <Tooltip
-                  contentStyle={{
-                    borderRadius: '12px',
-                    border: '1px solid #E4E9E3',
-                    fontSize: '12px',
-                  }}
-                />
-                <Bar
-                  dataKey="freschi"
-                  name="Freschi NOVA 1–2"
-                  fill="#1E6B4B"
-                  radius={[6, 6, 0, 0]}
-                />
-                <Bar
-                  dataKey="trasformati"
-                  name="Trasformati NOVA 3–4"
-                  fill="#D97706"
-                  radius={[6, 6, 0, 0]}
-                />
-              </BarChart>
-            </ResponsiveContainer>
+                Data e ora della misura
+              </label>
+              <input
+                id="glucose-datetime"
+                type="datetime-local"
+                value={recordedAtLocal}
+                onChange={(e) => setRecordedAtLocal(e.target.value)}
+                className="w-full min-h-[48px] rounded-xl border border-[#DDD3C3] bg-[#FAF7F2] px-3 py-2 text-sm font-mono tabular-nums text-[#1F2922] focus:outline-none focus:border-[#1E6B4B] focus:bg-white"
+              />
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-3">
+              <input
+                type="text"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Nota opzionale (es. dopo pranzo, passeggiata di 15 min)"
+                className="flex-1 min-h-[48px] rounded-xl border border-[#DDD3C3] bg-[#FAF7F2] px-3.5 py-2 text-sm text-[#1F2922] focus:outline-none focus:border-[#1E6B4B] focus:bg-white"
+              />
+              <button
+                type="submit"
+                className="min-h-[48px] px-6 inline-flex items-center justify-center gap-2 rounded-xl bg-[#1E6B4B] text-white text-sm font-semibold hover:bg-[#17553B] transition-colors whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Salva misura</span>
+              </button>
+            </div>
+          </form>
+
+          {/* Historical Readings List */}
+          <div className="pt-3 border-t border-[#EFE8DC]">
+            {readings.length === 0 ? (
+              <p className="text-sm text-[#56645B] py-2">
+                Nessuna glicemia registrata ancora. Inserisci la tua prima misura qui sopra oppure
+                carica un file CSV dal tuo sensore.
+              </p>
+            ) : (
+              <div className="divide-y divide-[#EFE8DC] max-h-64 overflow-y-auto">
+                {readings.slice(0, 15).map((r) => {
+                  const outHigh = r.valueMgDl > profile.glycemicTargetMax;
+                  const outLow = r.valueMgDl < profile.glycemicTargetMin;
+                  return (
+                    <div key={r.id} className="py-3 flex items-center justify-between gap-3 text-sm">
+                      <div className="min-w-0 flex-1">
+                        <p className="font-medium text-[#1F2922] truncate">
+                          {CONTEXT_LABELS[r.context]}
+                        </p>
+                        <p className="text-xs text-[#66736A] truncate tabular-nums">
+                          {new Date(r.recordedAt).toLocaleString('it-IT', {
+                            day: '2-digit',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                          {r.note ? ` · ${r.note}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <div className="text-right">
+                          <span
+                            className={`font-mono tabular-nums text-base font-semibold ${
+                              outLow
+                                ? 'text-[#B91C1C]'
+                                : outHigh
+                                  ? 'text-[#B45309]'
+                                  : 'text-[#1E6B4B]'
+                            }`}
+                          >
+                            {r.valueMgDl} mg/dL
+                          </span>
+                          <span className="block text-xs text-[#56645B]">
+                            {TREND_LABELS[r.trend]}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void onDeleteReading(r.id)}
+                          aria-label={`Elimina misura ${r.valueMgDl} mg/dL`}
+                          className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-[#7B847D] hover:text-[#991B1B] hover:bg-red-50 transition-colors"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </section>
-      </div>
 
-      {/* Wearable Bridge + Manual Logging */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Wearable Connection Card */}
-        <section className="lg:col-span-5 bg-white rounded-3xl border border-[#E4E9E3] p-5 sm:p-6 space-y-4">
+        {/* Strumento preferito + importazione reale da file CSV / Bluetooth */}
+        <section className="lg:col-span-5 bg-white rounded-3xl border border-[#E8DFD1] p-5 sm:p-6 space-y-4">
           <div className="flex items-center gap-2">
-            <Watch className="w-4 h-4 text-[#1E6B4B]" />
-            <h2 className="text-base font-semibold text-[#14241B]">
-              Dispositivi indossabili e CGM
+            <Watch className="w-4 h-4 text-[#C4652D]" />
+            <h2 className="text-lg font-semibold text-[#1F2922]">
+              Il tuo strumento di misura
             </h2>
           </div>
+          <p className="text-xs text-[#56645B] leading-relaxed">
+            Seleziona lo strumento che usi di solito. Puoi anche importare un file CSV esportato da
+            LibreView o Dexcom per caricare i tuoi dati reali.
+          </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {WEARABLE_OPTIONS.map((w) => {
@@ -462,10 +804,10 @@ export const GlycemiaTracker: React.FC<GlycemiaTrackerProps> = ({
                   key={w.id}
                   type="button"
                   onClick={() => void onUpdateWearableSource(w.id)}
-                  className={`min-h-[44px] text-left rounded-xl border px-3.5 py-2.5 text-xs font-medium transition-colors ${
+                  className={`min-h-[48px] text-left rounded-xl border px-3.5 py-2.5 text-xs font-medium transition-colors ${
                     active
-                      ? 'border-[#1E6B4B] bg-[#F2F8F4] text-[#14241B]'
-                      : 'border-[#E4E9E3] text-[#4A5B50] hover:bg-[#F8FAF7]'
+                      ? 'border-[#1E6B4B] bg-[#F2F8F3] text-[#1F2922]'
+                      : 'border-[#E8DFD1] text-[#4A5B50] hover:bg-[#FAF7F2]'
                   }`}
                 >
                   {w.label}
@@ -474,16 +816,7 @@ export const GlycemiaTracker: React.FC<GlycemiaTrackerProps> = ({
             })}
           </div>
 
-          <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
-            <button
-              type="button"
-              onClick={() => void handleBluetoothConnect()}
-              className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#D4DDD3] bg-white px-3.5 py-2 text-xs font-semibold text-[#14241B] hover:bg-[#F2F5F1] transition-colors"
-            >
-              <Bluetooth className="w-4 h-4 text-[#1E6B4B]" />
-              <span>Abbina BLE CGM</span>
-            </button>
-
+          <div className="space-y-2.5 pt-2">
             <input
               ref={csvInputRef}
               type="file"
@@ -494,133 +827,155 @@ export const GlycemiaTracker: React.FC<GlycemiaTrackerProps> = ({
             <button
               type="button"
               onClick={() => csvInputRef.current?.click()}
-              className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#D4DDD3] bg-white px-3.5 py-2 text-xs font-semibold text-[#14241B] hover:bg-[#F2F5F1] transition-colors"
+              className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#DDD3C3] bg-[#FAF7F2] px-4 py-2.5 text-sm font-semibold text-[#1F2922] hover:bg-[#F2EBE0] transition-colors"
             >
               <Upload className="w-4 h-4 text-[#1E6B4B]" />
-              <span>Importa CSV Libre/Dexcom</span>
+              <span>Carica file CSV (Libre / Dexcom)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleBluetoothConnect()}
+              className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#DDD3C3] bg-white px-4 py-2.5 text-sm font-medium text-[#4A5B50] hover:bg-[#FAF7F2] transition-colors"
+            >
+              <Bluetooth className="w-4 h-4 text-[#1E6B4B]" />
+              <span>Collega sensore Bluetooth</span>
             </button>
           </div>
         </section>
+      </div>
 
-        {/* Manual Reading Form + Recent Log */}
-        <section className="lg:col-span-7 bg-white rounded-3xl border border-[#E4E9E3] p-5 sm:p-6 space-y-5">
-          <h2 className="text-base font-semibold text-[#14241B]">Nuova rilevazione manuale</h2>
-
-          <form onSubmit={(e) => void handleManualAdd(e)} className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      {/* Charts Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <section className="lg:col-span-7 bg-white rounded-3xl border border-[#E8DFD1] p-5 sm:p-6 space-y-4">
+          <div className="flex items-center justify-between gap-2">
             <div>
-              <label className="block text-xs text-[#596B60] mb-1">Valore (mg/dL)</label>
-              <input
-                type="number"
-                min={35}
-                max={500}
-                value={valueInput}
-                onChange={(e) => setValueInput(e.target.value)}
-                required
-                className="w-full min-h-[44px] rounded-xl border border-[#D4DDD3] bg-[#FAFBF9] px-3 py-2 text-sm font-mono tabular-nums text-[#14241B]"
-              />
+              <h2 className="text-base font-semibold text-[#1F2922]">Andamento della glicemia</h2>
+              <p className="text-xs text-[#56645B] mt-0.5">
+                La fascia verde mostra la tua zona sicura ({profile.glycemicTargetMin}–
+                {profile.glycemicTargetMax} mg/dL)
+              </p>
             </div>
+            <Activity className="w-4 h-4 text-[#1E6B4B]" />
+          </div>
 
-            <div>
-              <label className="block text-xs text-[#596B60] mb-1">Contesto</label>
-              <select
-                value={context}
-                onChange={(e) => setContext(e.target.value as GlucoseContext)}
-                className="w-full min-h-[44px] rounded-xl border border-[#D4DDD3] bg-[#FAFBF9] px-2.5 py-2 text-xs text-[#14241B]"
+          {chartData.length >= 2 ? (
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={chartData} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="glucoseFill" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#1E6B4B" stopOpacity={0.22} />
+                      <stop offset="95%" stopColor="#1E6B4B" stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#EFE8DC" />
+                  <XAxis
+                    dataKey="time"
+                    tick={{ fontSize: 12, fill: '#56645B' }}
+                    axisLine={{ stroke: '#E8DFD1' }}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    domain={yAxisDomain}
+                    tick={{ fontSize: 12, fill: '#56645B' }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <ReferenceArea
+                    y1={profile.glycemicTargetMin}
+                    y2={profile.glycemicTargetMax}
+                    fill="#1E6B4B"
+                    fillOpacity={0.09}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      borderRadius: '14px',
+                      border: '1px solid #E8DFD1',
+                      backgroundColor: '#FFFDF9',
+                      fontSize: '13px',
+                    }}
+                    formatter={(value: unknown) => [`${String(value)} mg/dL`, 'Glicemia']}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="value"
+                    stroke="#1E6B4B"
+                    strokeWidth={2.5}
+                    fill="url(#glucoseFill)"
+                    dot={{ r: 4, fill: '#1E6B4B', strokeWidth: 0 }}
+                    activeDot={{ r: 6, fill: '#C4652D' }}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-dashed border-[#DDD3C3] bg-[#FAF7F2] p-6 text-center space-y-1.5">
+              <Activity className="w-7 h-7 mx-auto text-[#1E6B4B]/70" />
+              <p className="text-sm font-semibold text-[#1F2922]">
+                {chartData.length === 0
+                  ? 'Nessuna misura glicemica ancora registrata'
+                  : 'Aggiungi almeno un’altra misura per vedere il grafico'}
+              </p>
+              <p className="text-xs text-[#56645B] max-w-md mx-auto">
+                Annota la glicemia a digiuno o 2 ore dopo i pasti per visualizzare subito la curva
+                nella tua fascia sicura.
+              </p>
+            </div>
+          )}
+        </section>
+
+        <section className="lg:col-span-5 bg-white rounded-3xl border border-[#E8DFD1] p-5 sm:p-6 space-y-4">
+          <div>
+            <h2 className="text-base font-semibold text-[#1F2922]">
+              Qualità dei tuoi pasti nel tempo
+            </h2>
+            <p className="text-xs text-[#56645B] mt-0.5">
+              Pasti freschi e genuini (verde) rispetto ai confezionati (ambra)
+            </p>
+          </div>
+
+          <div className="h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={mealQualityChartData}
+                margin={{ top: 8, right: 8, left: -20, bottom: 0 }}
               >
-                {(Object.keys(CONTEXT_LABELS) as GlucoseContext[]).map((k) => (
-                  <option key={k} value={k}>
-                    {CONTEXT_LABELS[k]}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs text-[#596B60] mb-1">Tendenza</label>
-              <select
-                value={trend}
-                onChange={(e) => setTrend(e.target.value as GlucoseTrend)}
-                className="w-full min-h-[44px] rounded-xl border border-[#D4DDD3] bg-[#FAFBF9] px-2.5 py-2 text-xs text-[#14241B]"
-              >
-                {(Object.keys(TREND_LABELS) as GlucoseTrend[]).map((k) => (
-                  <option key={k} value={k}>
-                    {TREND_LABELS[k]}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs text-[#596B60] mb-1">CHO pasto (g)</label>
-              <input
-                type="number"
-                min={0}
-                max={400}
-                value={carbsContext}
-                onChange={(e) => setCarbsContext(e.target.value)}
-                className="w-full min-h-[44px] rounded-xl border border-[#D4DDD3] bg-[#FAFBF9] px-3 py-2 text-sm font-mono tabular-nums text-[#14241B]"
-              />
-            </div>
-
-            <div className="col-span-2 sm:col-span-3">
-              <input
-                type="text"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="Nota opzionale (es. 2h dopo pranzo integrale, passeggiata 15 min)"
-                className="w-full min-h-[44px] rounded-xl border border-[#D4DDD3] bg-[#FAFBF9] px-3.5 py-2 text-sm text-[#14241B]"
-              />
-            </div>
-
-            <button
-              type="submit"
-              className="col-span-2 sm:col-span-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1E6B4B] text-white text-sm font-semibold hover:bg-[#17553B] transition-colors"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Salva</span>
-            </button>
-          </form>
-
-          {/* Historical Readings List */}
-          <div className="pt-3 border-t border-[#EDF1EC] divide-y divide-[#EDF1EC] max-h-56 overflow-y-auto">
-            {readings.slice(0, 10).map((r) => {
-              const outHigh = r.valueMgDl > profile.glycemicTargetMax;
-              const outLow = r.valueMgDl < profile.glycemicTargetMin;
-              return (
-                <div key={r.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
-                  <div className="min-w-0">
-                    <p className="font-medium text-[#14241B] truncate">
-                      {CONTEXT_LABELS[r.context]} · {r.source}
-                    </p>
-                    <p className="text-[#6B7C71] truncate">
-                      {new Date(r.recordedAt).toLocaleString('it-IT', {
-                        day: '2-digit',
-                        month: 'short',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                      {r.note ? ` · ${r.note}` : ''}
-                    </p>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <span
-                      className={`font-mono tabular-nums text-sm font-semibold ${
-                        outLow
-                          ? 'text-[#B91C1C]'
-                          : outHigh
-                            ? 'text-[#B45309]'
-                            : 'text-[#1E6B4B]'
-                      }`}
-                    >
-                      {r.valueMgDl} mg/dL
-                    </span>
-                    <span className="block text-[11px] text-[#596B60]">
-                      {TREND_LABELS[r.trend]}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
+                <CartesianGrid strokeDasharray="3 3" stroke="#EFE8DC" />
+                <XAxis
+                  dataKey="label"
+                  tick={{ fontSize: 12, fill: '#56645B' }}
+                  axisLine={{ stroke: '#E8DFD1' }}
+                  tickLine={false}
+                />
+                <YAxis
+                  allowDecimals={false}
+                  tick={{ fontSize: 12, fill: '#56645B' }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <Tooltip
+                  contentStyle={{
+                    borderRadius: '14px',
+                    border: '1px solid #E8DFD1',
+                    backgroundColor: '#FFFDF9',
+                    fontSize: '13px',
+                  }}
+                />
+                <Bar
+                  dataKey="freschi"
+                  name="Cibi freschi e naturali"
+                  fill="#1E6B4B"
+                  radius={[6, 6, 0, 0]}
+                />
+                <Bar
+                  dataKey="trasformati"
+                  name="Cibi confezionati"
+                  fill="#D4823A"
+                  radius={[6, 6, 0, 0]}
+                />
+              </BarChart>
+            </ResponsiveContainer>
           </div>
         </section>
       </div>

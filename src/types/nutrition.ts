@@ -1,10 +1,37 @@
-export type NavTab = 'chat' | 'diario' | 'scanner' | 'glicemia' | 'profilo';
+export type NavTab = 'chat' | 'diario' | 'scanner' | 'glicemia' | 'pressione' | 'profilo';
 
 export type MealType = 'colazione' | 'pranzo' | 'cena' | 'spuntino';
 export type QualityTier = 'ottimo' | 'equilibrato' | 'occasionale';
 export type GlycemicImpact = 'basso' | 'moderato' | 'alto';
 export type GlucoseTrend = 'stabile' | 'salita_lenta' | 'salita_rapida' | 'discesa_lenta' | 'discesa_rapida';
 export type GlucoseContext = 'digiuno' | 'pre_pasto' | 'post_pasto_2h' | 'notturno' | 'cgm_continuo' | 'attivita';
+export type BloodPressureContext =
+  | 'mattina_riposo'
+  | 'sera_riposo'
+  | 'post_attivita'
+  | 'sintomi'
+  | 'controllo_medico';
+export type BloodPressureArm = 'sinistro' | 'destro';
+
+export type BiologicalSex = 'donna' | 'uomo';
+export type ActivityLevel = 'sedentario' | 'leggero' | 'moderato' | 'attivo';
+export type WeightGoal = 'mantenimento' | 'calo_dolce' | 'calo_moderato';
+
+export interface EnergyProfile {
+  enabled: boolean;
+  sex: BiologicalSex;
+  age: number;
+  heightCm: number;
+  weightKg: number;
+  activityLevel: ActivityLevel;
+  weightGoal: WeightGoal;
+}
+
+export interface MealNutritionExtra {
+  kcal: number;
+  proteinGrams: number;
+  fatGrams: number;
+}
 
 export interface UserProfile {
   userId: string;
@@ -48,6 +75,18 @@ export interface GlucoseReading {
   context: GlucoseContext;
   source: string;
   carbsContextGrams: number;
+  note: string;
+  recordedAt: string;
+}
+
+export interface BloodPressureReading {
+  id: string;
+  userId: string;
+  systolic: number;
+  diastolic: number;
+  pulse: number;
+  context: BloodPressureContext;
+  arm: BloodPressureArm;
   note: string;
   recordedAt: string;
 }
@@ -144,6 +183,7 @@ export const SCHEMA_LIMITS = {
   CREA_GROUPS_MAX: 8,
   AI_INSIGHT_MAX: 1200,
   GLUCOSE_NOTE_MAX: 300,
+  BP_NOTE_MAX: 300,
   CHAT_CONTENT_MAX: 4000,
   BARCODE_MAX: 32,
   PRODUCT_NAME_MAX: 180,

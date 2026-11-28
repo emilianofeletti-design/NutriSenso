@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   AlertTriangle,
   BookOpen,
   Camera,
@@ -9,6 +10,7 @@ import {
   Plus,
   ScanBarcode,
   Search,
+  ShieldAlert,
   StopCircle,
   WifiOff,
 } from 'lucide-react';
@@ -19,10 +21,13 @@ import {
   QUICK_ITALIAN_BARCODES,
 } from '../data/italianFoods';
 import { lookupBarcodeOpenFoodFacts, searchOpenFoodFacts } from '../services/api';
+import { calculateFoodKcalPer100g } from '../services/energyCalculator';
+import { getProfileCapabilities } from '../services/profileCapabilities';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import type {
   CreaFoodItem,
   MealEntry,
+  MealNutritionExtra,
   OpenFoodFactsProduct,
   ScannedProductRecord,
   UserProfile,
@@ -36,7 +41,10 @@ interface ScannerAndFoodsProps {
     alertsFound: string[],
   ) => Promise<ScannedProductRecord>;
   onSendProductToChat: (product: OpenFoodFactsProduct) => void;
-  onLogProductAsMeal: (meal: Omit<MealEntry, 'id' | 'userId'>) => Promise<MealEntry>;
+  onLogProductAsMeal: (
+    meal: Omit<MealEntry, 'id' | 'userId'>,
+    extra?: MealNutritionExtra,
+  ) => Promise<MealEntry>;
 }
 
 const CREA_CATEGORIES = [
@@ -50,6 +58,96 @@ const CREA_CATEGORIES = [
   'Olio e Frutta secca',
 ] as const;
 
+type TrafficLightLevel = 'verde' | 'ambra' | 'rosso';
+
+interface TrafficLightVerdict {
+  level: TrafficLightLevel;
+  label: string;
+  headline: string;
+  summary: string;
+  containerClass: string;
+  titleClass: string;
+}
+
+function computeProductTrafficLight(
+  product: OpenFoodFactsProduct,
+  alerts: { critical: string[]; cautions: string[] },
+  profile: UserProfile,
+): TrafficLightVerdict {
+  const hasDiabetes =
+    profile.conditions.includes('diabete_t1') ||
+    profile.conditions.includes('diabete_t2') ||
+    profile.conditions.includes('diabete_gestazionale') ||
+    profile.conditions.includes('insulino_resistenza');
+  const hasBp =
+    profile.conditions.includes('ipertensione') ||
+    profile.goals.includes('controllo_pressione');
+
+  if (alerts.critical.length > 0) {
+    return {
+      level: 'rosso',
+      label: 'SEMAFORO ROSSO · ATTENZIONE',
+      headline: 'Non adatto al tuo profilo (allergene o avviso critico)',
+      summary: alerts.critical[0],
+      containerClass: 'border-[#F2C6C2] bg-[#FFF5F4] text-[#7F1D1D]',
+      titleClass: 'text-[#991B1B]',
+    };
+  }
+
+  if (hasDiabetes && product.sugarsPer100g >= 22.5) {
+    return {
+      level: 'rosso',
+      label: 'SEMAFORO ROSSO · ZUCCHERI MOLTO ALTI',
+      headline: `Zuccheri elevati (${product.sugarsPer100g}g per 100g) rispetto al tuo profilo glicemico`,
+      summary:
+        'Valuta una porzione molto piccola abbinata a fibre o scegli un’alternativa con meno zuccheri aggiunti.',
+      containerClass: 'border-[#F2C6C2] bg-[#FFF5F4] text-[#7F1D1D]',
+      titleClass: 'text-[#991B1B]',
+    };
+  }
+
+  if (hasBp && product.saltPer100g >= 1.8) {
+    return {
+      level: 'rosso',
+      label: 'SEMAFORO ROSSO · SALE MOLTO ALTO',
+      headline: `Contenuto di sale molto alto (${product.saltPer100g}g per 100g)`,
+      summary:
+        'Per la pressione arteriosa conviene limitare il sale sotto 5g totali al giorno: preferisci versioni a basso contenuto di sale.',
+      containerClass: 'border-[#F2C6C2] bg-[#FFF5F4] text-[#7F1D1D]',
+      titleClass: 'text-[#991B1B]',
+    };
+  }
+
+  const nutriBad = product.nutriScore === 'D' || product.nutriScore === 'E';
+  const amberReasons: string[] = [];
+  if (alerts.cautions.length > 0) amberReasons.push(alerts.cautions[0]);
+  if (product.novaGroup === 4) amberReasons.push('prodotto ultra-processato (NOVA 4)');
+  if (product.sugarsPer100g >= 12) amberReasons.push(`zuccheri ${product.sugarsPer100g}g/100g`);
+  if (product.saltPer100g >= 1.2) amberReasons.push(`sale ${product.saltPer100g}g/100g`);
+  if (nutriBad) amberReasons.push(`Nutri-Score ${product.nutriScore}`);
+
+  if (amberReasons.length > 0) {
+    return {
+      level: 'ambra',
+      label: 'SEMAFORO AMBRA · CONSUMO MODERATO',
+      headline: 'Da consumare con moderazione o porzione controllata',
+      summary: `Motivo: ${amberReasons.slice(0, 2).join(' · ')}.`,
+      containerClass: 'border-[#F3D7A6] bg-[#FFFBF2] text-[#7C4A10]',
+      titleClass: 'text-[#8A4216]',
+    };
+  }
+
+  return {
+    level: 'verde',
+    label: 'SEMAFORO VERDE · SCELTA EQUILIBRATA',
+    headline: 'Buona scelta quotidiana per il tuo profilo',
+    summary:
+      'Nessun allergene del tuo profilo rilevato, lavorazione contenuta e valori equilibrati di zuccheri e sale. Controlla sempre l’etichetta fisica.',
+    containerClass: 'border-[#C8DFCE] bg-[#F2F8F3] text-[#175138]',
+    titleClass: 'text-[#1E6B4B]',
+  };
+}
+
 export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
   profile,
   scannedHistory,
@@ -58,6 +156,7 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
   onLogProductAsMeal,
 }) => {
   const isOnline = useOnlineStatus();
+  const capabilities = getProfileCapabilities(profile);
   const [subTab, setSubTab] = useState<'scanner' | 'crea'>('scanner');
 
   // Scanner & Open Food Facts state
@@ -179,39 +278,67 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
     const carbs = Math.round(activeProduct.carbsPer100g * factor * 10) / 10;
     const fiber = Math.round(activeProduct.fiberPer100g * factor * 10) / 10;
     const sugars = Math.round(activeProduct.sugarsPer100g * factor * 10) / 10;
+    const protein = Math.round(activeProduct.proteinPer100g * factor * 10) / 10;
+    const fat = Math.round(activeProduct.fatPer100g * factor * 10) / 10;
+    const kcal =
+      activeProduct.kcalPer100g > 0
+        ? Math.round(activeProduct.kcalPer100g * factor)
+        : Math.round(carbs * 4 + protein * 4 + fat * 9);
 
-    await onLogProductAsMeal({
-      title: `${activeProduct.name}${activeProduct.brand ? ` (${activeProduct.brand})` : ''} — ${portionGrams}g`,
-      mealType: 'spuntino',
-      notes: `Scansionato via Open Food Facts (EAN ${activeProduct.barcode}).`,
-      imageDataUrl: '',
-      qualityTier:
-        activeProduct.novaGroup <= 2
-          ? 'ottimo'
-          : activeProduct.novaGroup === 3
-            ? 'equilibrato'
-            : 'occasionale',
-      novaGroup: activeProduct.novaGroup || 3,
-      creaGroups: ['cereali_integrali'],
-      carbsGrams: carbs,
-      fiberGrams: fiber,
-      sugarsGrams: sugars,
-      glycemicImpact: sugars >= 12 ? 'alto' : carbs >= 30 && fiber < 3 ? 'moderato' : 'basso',
-      satietyLevel: 3,
-      mindfulContext: 'fame_fisica',
-      allergenWarnings: alerts.critical,
-      aiInsight:
-        activeProduct.novaGroup === 4
-          ? 'Prodotto ultra-processato (NOVA 4): ideale abbinarlo a una fonte di fibre fresche o consumarlo occasionalmente.'
-          : 'Registrato da etichetta Open Food Facts con conteggio carboidrati verificato.',
-      eatenAt: new Date().toISOString(),
-    });
-    setLoggedToast('Prodotto salvato nel tuo diario visivo.');
+    const inferredGroup =
+      activeProduct.novaGroup === 4 || activeProduct.sugarsPer100g >= 15
+        ? 'dolci_snack'
+        : activeProduct.carbsPer100g >= 35 && activeProduct.fiberPer100g < 4
+          ? 'amidi_raffinati'
+          : activeProduct.proteinPer100g >= 15 && activeProduct.carbsPer100g < 15
+            ? 'proteine'
+            : 'cereali_integrali';
+
+    await onLogProductAsMeal(
+      {
+        title: `${activeProduct.name}${activeProduct.brand ? ` (${activeProduct.brand})` : ''} — ${portionGrams}g`,
+        mealType: 'spuntino',
+        notes: `Scansionato via Open Food Facts (EAN ${activeProduct.barcode}).`,
+        imageDataUrl: '',
+        qualityTier:
+          activeProduct.novaGroup <= 2
+            ? 'ottimo'
+            : activeProduct.novaGroup === 3
+              ? 'equilibrato'
+              : 'occasionale',
+        novaGroup: activeProduct.novaGroup || 3,
+        creaGroups: [inferredGroup],
+        carbsGrams: carbs,
+        fiberGrams: fiber,
+        sugarsGrams: sugars,
+        glycemicImpact:
+          sugars >= 12 || (carbs >= 35 && fiber < 3)
+            ? 'alto'
+            : carbs >= 20 && fiber < 3
+              ? 'moderato'
+              : 'basso',
+        satietyLevel: 3,
+        mindfulContext: 'fame_fisica',
+        allergenWarnings: alerts.critical,
+        aiInsight:
+          activeProduct.novaGroup === 4
+            ? 'Prodotto ultra-processato (NOVA 4): ideale abbinarlo a una fonte di fibre fresche o consumarlo occasionalmente.'
+            : 'Registrato da etichetta Open Food Facts con conteggio carboidrati verificato.',
+        eatenAt: new Date().toISOString(),
+      },
+      { kcal, proteinGrams: protein, fatGrams: fat },
+    );
+    setLoggedToast('Prodotto salvato nel tuo diario alimentare.');
   };
 
   const activeAlerts = activeProduct
     ? evaluateProductAlerts(activeProduct, profile.allergens, profile.conditions)
     : null;
+
+  const activeTrafficLight =
+    activeProduct && activeAlerts
+      ? computeProductTrafficLight(activeProduct, activeAlerts, profile)
+      : null;
 
   const filteredCreaFoods = OFFLINE_CREA_FOODS.filter((item) => {
     const matchCategory = creaCategory === 'Tutte' || item.category === creaCategory;
@@ -237,16 +364,17 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
       {/* Page Title & Mode Switch */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-semibold text-[#14241B] tracking-tight">
-            Scanner & Tabelle Alimenti
+          <h1 className="text-2xl sm:text-3xl font-semibold text-[#1F2922] tracking-tight">
+            Leggi Etichetta & Alimenti
           </h1>
-          <p className="text-sm text-[#596B60] mt-1">
-            API ufficiali Open Food Facts Italia (ODbL 1.0) per i prodotti confezionati e tabelle di
-            riferimento open data con porzioni secondo Linee Guida CREA disponibili offline.
+          <p className="text-sm text-[#56645B] mt-1">
+            Inquadra il codice a barre di un prodotto al supermercato per controllare zuccheri,
+            sale e allergeni, oppure consulta gli alimenti semplici della dieta mediterranea anche
+            senza internet.
           </p>
         </div>
 
-        <div className="inline-flex p-1 bg-[#ECEFE9] rounded-xl shrink-0">
+        <div className="inline-flex p-1 bg-[#EFE8DC] rounded-xl shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -311,7 +439,7 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                 >
                   <Camera className="w-7 h-7 text-[#1E6B4B]" />
                   <span className="text-sm font-semibold text-[#14241B]">
-                    Avvia fotocamera scanner EAN-13
+                    Apri fotocamera e inquadra il codice a barre
                   </span>
                   <span className="text-xs text-[#596B60]">
                     Inquadra il codice a barre su qualsiasi prodotto italiano
@@ -425,7 +553,12 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                         </p>
                       </div>
                       <span className="text-xs font-mono tabular-nums text-[#14241B] shrink-0">
-                        CHO {p.carbsPer100g}g
+                        {capabilities.showGlycemia
+                          ? `CHO ${p.carbsPer100g}g`
+                          : `${Math.round(
+                              p.kcalPer100g ||
+                                p.carbsPer100g * 4 + p.proteinPer100g * 4 + p.fatPer100g * 9,
+                            )} kcal`}
                       </span>
                     </button>
                   ))}
@@ -444,7 +577,34 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
             )}
 
             {activeProduct ? (
-              <div className="bg-white rounded-3xl border border-[#E4E9E3] p-5 sm:p-6 space-y-5">
+              <div className="bg-white rounded-3xl border border-[#E8DFD1] p-5 sm:p-6 space-y-5">
+                {/* Instant Personalized Traffic-Light Verdict Banner */}
+                {activeTrafficLight && (
+                  <div
+                    role="status"
+                    className={`rounded-2xl border p-4 flex items-start gap-3 ${activeTrafficLight.containerClass}`}
+                  >
+                    {activeTrafficLight.level === 'rosso' ? (
+                      <ShieldAlert className="w-6 h-6 shrink-0 mt-0.5 text-[#B91C1C]" />
+                    ) : activeTrafficLight.level === 'ambra' ? (
+                      <AlertCircle className="w-6 h-6 shrink-0 mt-0.5 text-[#C4652D]" />
+                    ) : (
+                      <CheckCircle2 className="w-6 h-6 shrink-0 mt-0.5 text-[#1E6B4B]" />
+                    )}
+                    <div className="space-y-0.5 min-w-0">
+                      <p className={`text-xs font-bold tracking-wide ${activeTrafficLight.titleClass}`}>
+                        {activeTrafficLight.label}
+                      </p>
+                      <p className="text-sm font-semibold leading-snug">
+                        {activeTrafficLight.headline}
+                      </p>
+                      <p className="text-xs leading-relaxed opacity-95">
+                        {activeTrafficLight.summary}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
                 {/* Product Header */}
                 <div className="flex items-start gap-4">
                   {activeProduct.imageUrl ? (
@@ -452,22 +612,22 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                       src={activeProduct.imageUrl}
                       alt={activeProduct.name}
                       referrerPolicy="no-referrer"
-                      className="w-20 h-20 rounded-2xl object-contain bg-[#F6F8F5] border border-[#EDF1EC] p-1.5 shrink-0"
+                      className="w-20 h-20 rounded-2xl object-contain bg-[#FAF7F2] border border-[#EFE8DC] p-1.5 shrink-0"
                     />
                   ) : (
-                    <div className="w-20 h-20 rounded-2xl bg-[#F4F7F3] border border-[#E6ECE5] flex items-center justify-center shrink-0">
+                    <div className="w-20 h-20 rounded-2xl bg-[#FAF7F2] border border-[#E8DFD1] flex items-center justify-center shrink-0">
                       <ScanBarcode className="w-7 h-7 text-[#1E6B4B]/60" />
                     </div>
                   )}
 
                   <div className="min-w-0 flex-1">
-                    <p className="text-xs text-[#596B60] font-mono tabular-nums">
+                    <p className="text-xs text-[#56645B] font-mono tabular-nums">
                       EAN {activeProduct.barcode} · {activeProduct.source}
                     </p>
-                    <h2 className="text-xl font-semibold text-[#14241B] mt-0.5 leading-snug">
+                    <h2 className="text-xl font-semibold text-[#1F2922] mt-0.5 leading-snug">
                       {activeProduct.name}
                     </h2>
-                    <p className="text-xs text-[#596B60] mt-1">
+                    <p className="text-xs text-[#56645B] mt-1">
                       {activeProduct.brand || 'Produttore non indicato'}
                       {activeProduct.quantity ? ` · ${activeProduct.quantity}` : ''}
                       {activeProduct.novaGroup ? ` · NOVA ${activeProduct.novaGroup}` : ''}
@@ -476,12 +636,12 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                   </div>
                 </div>
 
-                {/* Personalized Allergen & Clinical Alert System */}
+                {/* Personalized Allergen & Clinical Alert Details */}
                 {activeAlerts && activeAlerts.critical.length > 0 && (
                   <div className="rounded-2xl border border-red-200 bg-red-50/80 p-4 space-y-1.5">
                     <div className="flex items-center gap-2 text-sm font-semibold text-[#991B1B]">
                       <AlertTriangle className="w-4 h-4 shrink-0" />
-                      <span>Alert Sicurezza per il tuo profilo</span>
+                      <span>Dettaglio alert sicurezza per il tuo profilo</span>
                     </div>
                     <ul className="text-xs text-[#991B1B] space-y-1 pl-6 list-disc">
                       {activeAlerts.critical.map((alert) => (
@@ -504,17 +664,6 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                   </div>
                 )}
 
-                {activeAlerts &&
-                  activeAlerts.critical.length === 0 &&
-                  activeAlerts.cautions.length === 0 && (
-                    <div className="rounded-2xl border border-[#CDE2D5] bg-[#F2F8F4] p-3.5 flex items-center gap-2.5 text-xs text-[#1E6B4B] font-medium">
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
-                      <span>
-                        Compatibile con gli allergeni e le patologie impostate nel tuo profilo.
-                      </span>
-                    </div>
-                  )}
-
                 {/* Accurate Carb Counter & Portion Calculator */}
                 <div className="rounded-2xl bg-[#F8FAF7] border border-[#E6ECE5] p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -522,7 +671,9 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                       htmlFor="portion-grams"
                       className="text-xs font-semibold text-[#14241B]"
                     >
-                      Calcolatore accurato carboidrati per porzione
+                      {capabilities.showGlycemia
+                        ? 'Calcolatore accurato carboidrati per porzione'
+                        : 'Valori nutrizionali per porzione'}
                     </label>
                     <div className="flex items-center gap-2">
                       <input
@@ -541,7 +692,21 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-1 text-xs">
+                  <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 pt-1 text-xs">
+                    <div>
+                      <span className="text-[#596B60] block">Energia</span>
+                      <span className="text-base font-mono tabular-nums font-semibold text-[#C4652D]">
+                        {Math.round(
+                          ((activeProduct.kcalPer100g ||
+                            activeProduct.carbsPer100g * 4 +
+                              activeProduct.proteinPer100g * 4 +
+                              activeProduct.fatPer100g * 9) *
+                            portionGrams) /
+                            100,
+                        )}{' '}
+                        kcal
+                      </span>
+                    </div>
                     <div>
                       <span className="text-[#596B60] block">Carboidrati</span>
                       <span className="text-base font-mono tabular-nums font-semibold text-[#14241B]">
@@ -640,9 +805,9 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                   Inquadra un codice a barre o seleziona un prodotto
                 </h2>
                 <p className="text-sm text-[#596B60] max-w-md mx-auto leading-relaxed">
-                  NutriSenso interroga le API ufficiali di Open Food Facts Italia, calcola i
-                  carboidrati esatti per porzione e verifica in automatico allergeni, grado NOVA e
-                  patologie.
+                  {capabilities.showGlycemia
+                    ? 'NutriSenso interroga le API ufficiali di Open Food Facts Italia, calcola i carboidrati esatti per porzione e verifica in automatico allergeni, grado NOVA e patologie.'
+                    : 'NutriSenso interroga le API ufficiali di Open Food Facts Italia, calcola energia e nutrienti per porzione e verifica in automatico allergeni, sale, zuccheri e grado NOVA.'}
                 </p>
               </div>
             )}
@@ -726,6 +891,8 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
               const matchedAllergens = hasUserAllergenInCrea(food);
               const carbsPerPortion = ((food.carbsPer100g * food.creaPortionGrams) / 100).toFixed(1);
               const fiberPerPortion = ((food.fiberPer100g * food.creaPortionGrams) / 100).toFixed(1);
+              const kcalPer100g = calculateFoodKcalPer100g(food);
+              const kcalPerPortion = Math.round((kcalPer100g * food.creaPortionGrams) / 100);
 
               return (
                 <article
@@ -735,7 +902,8 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <p className="text-xs text-[#596B60]">
-                        {food.category} · NOVA {food.novaGroup} · IG {food.glycemicIndex}
+                        {food.category} · NOVA {food.novaGroup}
+                        {capabilities.showGlycemia ? ` · IG ${food.glycemicIndex}` : ''}
                       </p>
                       <h3 className="text-base font-semibold text-[#14241B] mt-0.5">{food.name}</h3>
                     </div>
@@ -752,18 +920,37 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                   )}
 
                   <div className="grid grid-cols-4 gap-2 pt-2 border-t border-[#EDF1EC] text-xs">
-                    <div>
-                      <span className="text-[#6B7C71] block">CHO / 100g</span>
-                      <span className="font-mono tabular-nums font-semibold text-[#14241B]">
-                        {food.carbsPer100g} g
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[#6B7C71] block">CHO / porz.</span>
-                      <span className="font-mono tabular-nums font-semibold text-[#14241B]">
-                        {carbsPerPortion} g
-                      </span>
-                    </div>
+                    {capabilities.showGlycemia ? (
+                      <>
+                        <div>
+                          <span className="text-[#6B7C71] block">CHO / 100g</span>
+                          <span className="font-mono tabular-nums font-semibold text-[#14241B]">
+                            {food.carbsPer100g} g
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[#6B7C71] block">CHO / porz.</span>
+                          <span className="font-mono tabular-nums font-semibold text-[#14241B]">
+                            {carbsPerPortion} g
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div>
+                          <span className="text-[#6B7C71] block">Kcal / 100g</span>
+                          <span className="font-mono tabular-nums font-semibold text-[#C4652D]">
+                            {kcalPer100g}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[#6B7C71] block">Kcal / porz.</span>
+                          <span className="font-mono tabular-nums font-semibold text-[#14241B]">
+                            {kcalPerPortion}
+                          </span>
+                        </div>
+                      </>
+                    )}
                     <div>
                       <span className="text-[#6B7C71] block">Fibre / porz.</span>
                       <span className="font-mono tabular-nums font-semibold text-[#1E6B4B]">

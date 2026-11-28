@@ -343,6 +343,60 @@
         "allergensFound",
         "createdAt"
       ]
+    },
+    "BloodPressureReading": {
+      "title": "BloodPressureReading",
+      "description": "Rilevazione periodica della pressione arteriosa (sistolica, diastolica, battiti) salvata dall'utente.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "systolic": {
+          "type": "number"
+        },
+        "diastolic": {
+          "type": "number"
+        },
+        "pulse": {
+          "type": "number"
+        },
+        "context": {
+          "type": "string",
+          "enum": ["mattina_riposo", "sera_riposo", "post_attivita", "sintomi", "controllo_medico"]
+        },
+        "arm": {
+          "type": "string",
+          "enum": ["sinistro", "destro"]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "recordedAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "systolic",
+        "diastolic",
+        "pulse",
+        "context",
+        "arm",
+        "note",
+        "recordedAt",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -357,6 +411,10 @@
     "/users/{userId}/glucoseReadings/{readingId}": {
       "schema": { "$ref": "#/entities/GlucoseReading" },
       "description": "Diario glicemico continuo (CGM/manuale) di proprietà esclusiva dell'utente."
+    },
+    "/users/{userId}/bloodPressureReadings/{readingId}": {
+      "schema": { "$ref": "#/entities/BloodPressureReading" },
+      "description": "Diario periodico della pressione arteriosa di proprietà esclusiva dell'utente."
     },
     "/users/{userId}/chatMessages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },

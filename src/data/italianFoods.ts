@@ -34,6 +34,8 @@ export const ALLERGEN_CATALOG: Array<{ id: string; label: string; keywords: stri
 export const MINDFUL_GOALS: OptionItem[] = [
   { id: 'qualita_mediterranea', label: 'Qualità Mediterranea (CREA)', description: 'Più vegetali, legumi, cereali integrali e olio EVO' },
   { id: 'stabilita_glicemica', label: 'Stabilità Glicemica', description: 'Ridurre i picchi post-prandiali con pasti bilanciati' },
+  { id: 'gestione_peso', label: 'Gestione del Peso / Sovrappeso', description: 'Calo graduale e sostenibile con stima facoltativa delle kcal' },
+  { id: 'controllo_pressione', label: 'Monitoraggio Pressione', description: 'Registra periodicamente la pressione arteriosa e limita il sale' },
   { id: 'meno_ultraprocessati', label: 'Meno Ultra-processati (NOVA 4)', description: 'Preferire ingredienti semplici e ricette casalinghe' },
   { id: 'ascolto_sazieta', label: 'Ascolto di Fame e Sazietà', description: 'Mangiare con calma riconoscendo i segnali del corpo' },
   { id: 'piu_fibre', label: 'Almeno 25-30g di Fibre al giorno', description: 'Supporto al microbiota e rilascio graduale di energia' },
@@ -50,6 +52,7 @@ export const MINDFUL_CONTEXTS = [
 export const CREA_GROUP_LABELS: Record<string, string> = {
   verdure: 'Verdure e ortaggi',
   cereali_integrali: 'Cereali integrali',
+  amidi_raffinati: 'Cereali raffinati / Patate',
   legumi: 'Legumi',
   pesce: 'Pesce azzurro / mare',
   olio_evo: 'Olio EVO',
@@ -57,6 +60,7 @@ export const CREA_GROUP_LABELS: Record<string, string> = {
   latticini: 'Latte e derivati',
   frutta_secca: 'Frutta secca / semi',
   proteine: 'Proteine magre',
+  dolci_snack: 'Dolci / Alimenti occasionali',
 };
 
 /**
@@ -167,6 +171,40 @@ export const OFFLINE_CREA_FOODS: CreaFoodItem[] = [
     allergens: [],
     frequencyCrea: 'Ottima alternativa senza glutine',
     mindfulTip: 'Pseudocereale ricchissimo di rutina e fibra: sazia a lungo con impatto glicemico contenuto.',
+  },
+  {
+    id: 'pasta_semola_classica',
+    name: 'Pasta di semola classica (cruda)',
+    category: 'Cereali integrali e Pasta',
+    creaPortionGrams: 80,
+    creaPortionLabel: '80 g cruda (~180 g cotta)',
+    carbsPer100g: 71.2,
+    sugarsPer100g: 2.8,
+    fiberPer100g: 3.0,
+    proteinPer100g: 12.5,
+    fatPer100g: 1.5,
+    glycemicIndex: 55,
+    novaGroup: 1,
+    allergens: ['glutine'],
+    frequencyCrea: 'Meglio alternarla con la versione integrale, cotta al dente',
+    mindfulTip: 'Con il diabete è molto utile iniziare il pasto con un contorno di verdure e cuocerla bene al dente.',
+  },
+  {
+    id: 'patate_lesse',
+    name: 'Patate lesse o al forno (fonte di amido)',
+    category: 'Cereali integrali e Pasta',
+    creaPortionGrams: 200,
+    creaPortionLabel: '200 g (2 patate medie)',
+    carbsPer100g: 17.0,
+    sugarsPer100g: 0.8,
+    fiberPer100g: 1.8,
+    proteinPer100g: 2.0,
+    fatPer100g: 0.1,
+    glycemicIndex: 75,
+    novaGroup: 1,
+    allergens: [],
+    frequencyCrea: '1–2 volte a settimana al posto di pane o pasta (CREA)',
+    mindfulTip: 'Per la glicemia sostituiscono il pane o la pasta, non sono una verdura: raffreddate in insalata hanno impatto più dolce.',
   },
   // Legumi
   {
@@ -288,6 +326,23 @@ export const OFFLINE_CREA_FOODS: CreaFoodItem[] = [
     allergens: [],
     frequencyCrea: 'Ad ogni pasto principale',
     mindfulTip: 'Apporta folati, vitamina K e volume gastrico con impatto glicemico praticamente nullo.',
+  },
+  {
+    id: 'zucchine_fresche',
+    name: 'Zucchine fresche (grigliate o in padella)',
+    category: 'Verdure e Ortaggi',
+    creaPortionGrams: 200,
+    creaPortionLabel: '200 g (1 porzione)',
+    carbsPer100g: 2.4,
+    sugarsPer100g: 1.9,
+    fiberPer100g: 1.2,
+    proteinPer100g: 1.3,
+    fatPer100g: 0.2,
+    glycemicIndex: 15,
+    novaGroup: 1,
+    allergens: [],
+    frequencyCrea: 'Ogni giorno tra le verdure di stagione',
+    mindfulTip: 'Leggerissime, ricche di acqua e potassio: danno volume e sazietà con pochissime calorie.',
   },
   // Frutta fresca
   {
@@ -427,6 +482,23 @@ export const OFFLINE_CREA_FOODS: CreaFoodItem[] = [
     allergens: ['latte', 'lattosio'],
     frequencyCrea: '1-2 porzioni di latte/yogurt al giorno',
     mindfulTip: 'Sceglilo sempre bianco senza zuccheri aggiunti e dolcificalo naturalmente con frutta fresca o cannella.',
+  },
+  {
+    id: 'yogurt_senza_lattosio',
+    name: 'Yogurt bianco al naturale senza lattosio',
+    category: 'Latte e Derivati',
+    creaPortionGrams: 125,
+    creaPortionLabel: '125 g (1 vasetto)',
+    carbsPer100g: 4.1,
+    sugarsPer100g: 4.1,
+    fiberPer100g: 0.0,
+    proteinPer100g: 4.5,
+    fatPer100g: 1.8,
+    glycemicIndex: 20,
+    novaGroup: 1,
+    allergens: ['latte'],
+    frequencyCrea: '1-2 porzioni al giorno (adatto per intolleranza al lattosio)',
+    mindfulTip: 'Alta digeribilità senza zuccheri aggiunti: perfetto con 4–5 noci o un frutto fresco.',
   },
   {
     id: 'parmigiano_reggiano',
@@ -699,6 +771,13 @@ export function evaluateProductAlerts(
       critical.push(`Zuccheri elevati (${product.sugarsPer100g}g / 100g): forte impatto glicemico`);
     } else if (product.sugarsPer100g >= 8 && product.fiberPer100g < 3) {
       cautions.push(`Zuccheri moderati (${product.sugarsPer100g}g) con poche fibre (${product.fiberPer100g}g)`);
+    }
+
+    // Alert also on refined high-starch foods (e.g. crackers, grissini, white breadsticks) with low fiber
+    if (product.carbsPer100g >= 45 && product.fiberPer100g < 4) {
+      cautions.push(
+        `Carboidrati raffinati elevati (${product.carbsPer100g}g / 100g) con poche fibre (${product.fiberPer100g}g): alza la glicemia velocemente — controlla la porzione e abbinalo a verdure o proteine.`,
+      );
     }
   }
 

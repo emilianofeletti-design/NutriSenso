@@ -3,9 +3,12 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import { auth, signInWithGoogle, signOutUser } from '../firebase';
 import {
   deleteAllUserCloudData,
+  deleteBloodPressureFromFirestore,
+  deleteGlucoseFromFirestore,
   deleteMealFromFirestore,
   ensureUserProfileDoc,
   makeSafeDocId,
+  saveBloodPressureToFirestore,
   saveChatMessageToFirestore,
   saveGlucoseToFirestore,
   saveMealToFirestore,
@@ -13,157 +16,38 @@ import {
   subscribeUserCollections,
   updateUserProfileDoc,
 } from '../services/firestoreSync';
+import { DEFAULT_ENERGY_PROFILE } from '../services/energyCalculator';
 import type {
+  BloodPressureReading,
   ChatMessage,
+  EnergyProfile,
   GlucoseReading,
   MealEntry,
+  MealNutritionExtra,
   OpenFoodFactsProduct,
   ScannedProductRecord,
   UserProfile,
 } from '../types/nutrition';
 
 const LOCAL_STORAGE_KEY = 'nutrisenso_local_state_v1';
+const ENERGY_PROFILE_KEY = 'nutrisenso_energy_prefs_v1';
+const MEAL_NUTRITION_KEY = 'nutrisenso_meal_nutrition_v1';
+const ONBOARDING_DONE_KEY = 'nutrisenso_onboarding_done_v1';
+const WATER_LOG_KEY = 'nutrisenso_water_log_v1';
+const FAVORITE_MEALS_KEY = 'nutrisenso_favorite_meals_v1';
 
 const DEFAULT_PROFILE: UserProfile = {
   userId: 'local_guest',
   displayName: 'Ospite',
-  conditions: ['diabete_t2'],
-  allergens: ['lattosio'],
-  goals: ['qualita_mediterranea', 'stabilita_glicemica', 'meno_ultraprocessati'],
+  conditions: [],
+  allergens: [],
+  goals: ['qualita_mediterranea', 'meno_ultraprocessati', 'piu_fibre'],
   glycemicTargetMin: 70,
   glycemicTargetMax: 180,
-  wearableSource: 'freestyle_libre_3',
+  wearableSource: 'glucometro_manuale',
   consentVersion: '1.0',
   consentAcceptedAt: '',
 };
-
-function hoursAgoIso(hours: number): string {
-  return new Date(Date.now() - hours * 3600 * 1000).toISOString();
-}
-
-const STARTER_MEALS: MealEntry[] = [
-  {
-    id: 'starter_lunch_1',
-    userId: 'local_guest',
-    title: 'Ciotola di farro integrale, ceci arrostiti e rucola',
-    mealType: 'pranzo',
-    notes: 'Mangiato con calma vicino alla finestra, buona sazietà duratura.',
-    imageDataUrl: '',
-    qualityTier: 'ottimo',
-    novaGroup: 1,
-    creaGroups: ['cereali_integrali', 'legumi', 'verdure', 'olio_evo'],
-    carbsGrams: 54,
-    fiberGrams: 11.4,
-    sugarsGrams: 4.2,
-    glycemicImpact: 'basso',
-    satietyLevel: 4,
-    mindfulContext: 'fame_fisica',
-    allergenWarnings: [],
-    aiInsight:
-      'Abbinamento esemplare secondo le linee guida CREA: cereali integrali e legumi offrono aminoacidi completi e 11g di fibre che smorzano la risposta glicemica.',
-    eatenAt: hoursAgoIso(3.5),
-  },
-  {
-    id: 'starter_breakfast_1',
-    userId: 'local_guest',
-    title: 'Yogurt greco, fichi freschi, noci e fiocchi di avena',
-    mealType: 'colazione',
-    notes: 'Colazione lenta, energia costante tutta la mattina.',
-    imageDataUrl: '',
-    qualityTier: 'ottimo',
-    novaGroup: 1,
-    creaGroups: ['latticini', 'frutta', 'frutta_secca', 'cereali_integrali'],
-    carbsGrams: 34,
-    fiberGrams: 6.2,
-    sugarsGrams: 13.5,
-    glycemicImpact: 'basso',
-    satietyLevel: 4,
-    mindfulContext: 'piacere',
-    allergenWarnings: ['Attenzione: verifica che lo yogurt sia senza lattosio'],
-    aiInsight:
-      'I beta-glucani dell’avena e i grassi buoni delle noci rallentano gli zuccheri naturali della frutta. Ottima scelta NOVA 1.',
-    eatenAt: hoursAgoIso(8),
-  },
-  {
-    id: 'starter_dinner_1',
-    userId: 'local_guest',
-    title: 'Filetto di branzino alle erbe con finocchi e asparagi',
-    mealType: 'cena',
-    notes: 'Cena leggera e appagante, digestione molto serena.',
-    imageDataUrl: '',
-    qualityTier: 'ottimo',
-    novaGroup: 1,
-    creaGroups: ['pesce', 'verdure', 'olio_evo'],
-    carbsGrams: 9,
-    fiberGrams: 6.8,
-    sugarsGrams: 4.1,
-    glycemicImpact: 'basso',
-    satietyLevel: 4,
-    mindfulContext: 'convivialita',
-    allergenWarnings: [],
-    aiInsight:
-      'Cena mediterranea ricca di omega-3 e fibra prebiotica. Mantiene la glicemia notturna molto stabile.',
-    eatenAt: hoursAgoIso(19),
-  },
-];
-
-const STARTER_GLUCOSE: GlucoseReading[] = [
-  {
-    id: 'starter_g_1',
-    userId: 'local_guest',
-    valueMgDl: 96,
-    trend: 'stabile',
-    context: 'digiuno',
-    source: 'FreeStyle Libre 3',
-    carbsContextGrams: 0,
-    note: 'Risveglio sereno',
-    recordedAt: hoursAgoIso(9),
-  },
-  {
-    id: 'starter_g_2',
-    userId: 'local_guest',
-    valueMgDl: 134,
-    trend: 'salita_lenta',
-    context: 'post_pasto_2h',
-    source: 'FreeStyle Libre 3',
-    carbsContextGrams: 34,
-    note: 'Post colazione avena e noci',
-    recordedAt: hoursAgoIso(6.5),
-  },
-  {
-    id: 'starter_g_3',
-    userId: 'local_guest',
-    valueMgDl: 102,
-    trend: 'stabile',
-    context: 'pre_pasto',
-    source: 'FreeStyle Libre 3',
-    carbsContextGrams: 0,
-    note: 'Prima di pranzo',
-    recordedAt: hoursAgoIso(4),
-  },
-  {
-    id: 'starter_g_4',
-    userId: 'local_guest',
-    valueMgDl: 142,
-    trend: 'stabile',
-    context: 'post_pasto_2h',
-    source: 'FreeStyle Libre 3',
-    carbsContextGrams: 54,
-    note: 'Dopo farro e ceci',
-    recordedAt: hoursAgoIso(2),
-  },
-  {
-    id: 'starter_g_5',
-    userId: 'local_guest',
-    valueMgDl: 114,
-    trend: 'discesa_lenta',
-    context: 'cgm_continuo',
-    source: 'FreeStyle Libre 3',
-    carbsContextGrams: 0,
-    note: 'Passeggiata 15 min',
-    recordedAt: hoursAgoIso(0.5),
-  },
-];
 
 const STARTER_CHAT: ChatMessage[] = [
   {
@@ -175,7 +59,7 @@ const STARTER_CHAT: ChatMessage[] = [
     attachedProductBarcode: '',
     attachedMealTitle: '',
     allergenAlert: '',
-    createdAtIso: hoursAgoIso(1),
+    createdAtIso: new Date().toISOString(),
   },
 ];
 
@@ -183,8 +67,35 @@ interface LocalPersistedState {
   profile: UserProfile;
   meals: MealEntry[];
   glucoseReadings: GlucoseReading[];
+  bloodPressureReadings: BloodPressureReading[];
   chatMessages: ChatMessage[];
   scannedProducts: ScannedProductRecord[];
+}
+
+function getTodayDateKey(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function sortMealsDesc(list: MealEntry[]): MealEntry[] {
+  return [...list].sort(
+    (a, b) => new Date(b.eatenAt).getTime() - new Date(a.eatenAt).getTime(),
+  );
+}
+
+function sortGlucoseDesc(list: GlucoseReading[]): GlucoseReading[] {
+  return [...list].sort(
+    (a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime(),
+  );
+}
+
+function sortBpDesc(list: BloodPressureReading[]): BloodPressureReading[] {
+  return [...list].sort(
+    (a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime(),
+  );
 }
 
 function loadLocalState(): LocalPersistedState {
@@ -193,20 +104,30 @@ function loadLocalState(): LocalPersistedState {
     if (!raw) {
       return {
         profile: DEFAULT_PROFILE,
-        meals: STARTER_MEALS,
-        glucoseReadings: STARTER_GLUCOSE,
+        meals: [],
+        glucoseReadings: [],
+        bloodPressureReadings: [],
         chatMessages: STARTER_CHAT,
         scannedProducts: [],
       };
     }
     const parsed = JSON.parse(raw) as Partial<LocalPersistedState>;
+    // Filter out any legacy demo/starter entries so users always see only their real data
+    const cleanMeals = Array.isArray(parsed.meals)
+      ? sortMealsDesc(parsed.meals.filter((m) => !m.id.startsWith('starter_')))
+      : [];
+    const cleanGlucose = Array.isArray(parsed.glucoseReadings)
+      ? sortGlucoseDesc(parsed.glucoseReadings.filter((g) => !g.id.startsWith('starter_')))
+      : [];
+    const cleanBp = Array.isArray(parsed.bloodPressureReadings)
+      ? sortBpDesc(parsed.bloodPressureReadings)
+      : [];
+
     return {
       profile: parsed.profile || DEFAULT_PROFILE,
-      meals: Array.isArray(parsed.meals) && parsed.meals.length > 0 ? parsed.meals : STARTER_MEALS,
-      glucoseReadings:
-        Array.isArray(parsed.glucoseReadings) && parsed.glucoseReadings.length > 0
-          ? parsed.glucoseReadings
-          : STARTER_GLUCOSE,
+      meals: cleanMeals,
+      glucoseReadings: cleanGlucose,
+      bloodPressureReadings: cleanBp,
       chatMessages:
         Array.isArray(parsed.chatMessages) && parsed.chatMessages.length > 0
           ? parsed.chatMessages
@@ -216,12 +137,67 @@ function loadLocalState(): LocalPersistedState {
   } catch {
     return {
       profile: DEFAULT_PROFILE,
-      meals: STARTER_MEALS,
-      glucoseReadings: STARTER_GLUCOSE,
+      meals: [],
+      glucoseReadings: [],
+      bloodPressureReadings: [],
       chatMessages: STARTER_CHAT,
       scannedProducts: [],
     };
   }
+}
+
+function loadEnergyProfile(): EnergyProfile {
+  try {
+    const raw = localStorage.getItem(ENERGY_PROFILE_KEY);
+    if (!raw) return DEFAULT_ENERGY_PROFILE;
+    const parsed = JSON.parse(raw) as Partial<EnergyProfile>;
+    return {
+      ...DEFAULT_ENERGY_PROFILE,
+      ...parsed,
+    };
+  } catch {
+    return DEFAULT_ENERGY_PROFILE;
+  }
+}
+
+function loadMealNutritionMap(): Record<string, MealNutritionExtra> {
+  try {
+    const raw = localStorage.getItem(MEAL_NUTRITION_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as Record<string, MealNutritionExtra>;
+  } catch {
+    return {};
+  }
+}
+
+function loadWaterGlassesToday(): number {
+  try {
+    const raw = localStorage.getItem(WATER_LOG_KEY);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw) as { date?: string; glasses?: number };
+    if (parsed.date !== getTodayDateKey()) return 0;
+    return Math.max(0, Math.min(20, Math.round(Number(parsed.glasses) || 0)));
+  } catch {
+    return 0;
+  }
+}
+
+function loadInitialOnboardingDone(initial: LocalPersistedState): boolean {
+  try {
+    if (localStorage.getItem(ONBOARDING_DONE_KEY) === 'true') return true;
+  } catch {
+    // Ignore storage errors
+  }
+  // Returning users who already accepted consent or recorded real data skip onboarding
+  if (
+    Boolean(initial.profile.consentAcceptedAt) ||
+    initial.meals.length > 0 ||
+    initial.glucoseReadings.length > 0 ||
+    initial.bloodPressureReadings.length > 0
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export function useNutriData() {
@@ -230,14 +206,25 @@ export function useNutriData() {
   const [cloudSynced, setCloudSynced] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const initial = loadLocalState();
+  const [initial] = useState<LocalPersistedState>(() => loadLocalState());
   const [profile, setProfile] = useState<UserProfile>(initial.profile);
+  const [energyProfile, setEnergyProfile] = useState<EnergyProfile>(() => loadEnergyProfile());
+  const [mealNutritionMap, setMealNutritionMap] = useState<Record<string, MealNutritionExtra>>(() =>
+    loadMealNutritionMap(),
+  );
   const [meals, setMeals] = useState<MealEntry[]>(initial.meals);
   const [glucoseReadings, setGlucoseReadings] = useState<GlucoseReading[]>(initial.glucoseReadings);
+  const [bloodPressureReadings, setBloodPressureReadings] = useState<BloodPressureReading[]>(
+    initial.bloodPressureReadings,
+  );
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(initial.chatMessages);
   const [scannedProducts, setScannedProducts] = useState<ScannedProductRecord[]>(
     initial.scannedProducts,
   );
+  const [onboardingCompleted, setOnboardingCompleted] = useState<boolean>(() =>
+    loadInitialOnboardingDone(initial),
+  );
+  const [waterGlassesToday, setWaterGlassesToday] = useState<number>(() => loadWaterGlassesToday());
 
   // Persist local cache for offline resilience
   useEffect(() => {
@@ -246,6 +233,7 @@ export function useNutriData() {
         profile,
         meals,
         glucoseReadings,
+        bloodPressureReadings,
         chatMessages,
         scannedProducts,
       };
@@ -253,7 +241,51 @@ export function useNutriData() {
     } catch {
       // Ignore quota exceeded
     }
-  }, [profile, meals, glucoseReadings, chatMessages, scannedProducts]);
+  }, [profile, meals, glucoseReadings, bloodPressureReadings, chatMessages, scannedProducts]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ENERGY_PROFILE_KEY, JSON.stringify(energyProfile));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [energyProfile]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(MEAL_NUTRITION_KEY, JSON.stringify(mealNutritionMap));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [mealNutritionMap]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        WATER_LOG_KEY,
+        JSON.stringify({ date: getTodayDateKey(), glasses: waterGlassesToday }),
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [waterGlassesToday]);
+
+  const completeOnboarding = useCallback(() => {
+    setOnboardingCompleted(true);
+    try {
+      localStorage.setItem(ONBOARDING_DONE_KEY, 'true');
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const incrementWaterGlass = useCallback(() => {
+    setWaterGlassesToday((prev) => Math.min(20, prev + 1));
+  }, []);
+
+  const decrementWaterGlass = useCallback(() => {
+    setWaterGlassesToday((prev) => Math.max(0, prev - 1));
+  }, []);
 
   // Listen to Firebase Auth state & attach Firestore realtime listeners ONLY when authenticated
   useEffect(() => {
@@ -280,14 +312,20 @@ export function useNutriData() {
           displayName: firebaseUser.displayName || profile.displayName || 'Utente',
         });
         setProfile(syncedProfile);
+        if (syncedProfile.consentAcceptedAt) {
+          completeOnboarding();
+        }
         setCloudSynced(true);
 
         unsubCollections = subscribeUserCollections(firebaseUser.uid, {
           onMeals: (cloudMeals) => {
-            if (cloudMeals.length > 0) setMeals(cloudMeals);
+            setMeals(sortMealsDesc(cloudMeals));
           },
           onGlucose: (cloudGlucose) => {
-            if (cloudGlucose.length > 0) setGlucoseReadings(cloudGlucose);
+            setGlucoseReadings(sortGlucoseDesc(cloudGlucose));
+          },
+          onBloodPressure: (cloudBp) => {
+            setBloodPressureReadings(sortBpDesc(cloudBp));
           },
           onChat: (cloudChat) => {
             if (cloudChat.length > 0) {
@@ -338,15 +376,22 @@ export function useNutriData() {
     [user],
   );
 
+  const updateEnergyProfile = useCallback((next: EnergyProfile) => {
+    setEnergyProfile(next);
+  }, []);
+
   const addMeal = useCallback(
-    async (mealInput: Omit<MealEntry, 'id' | 'userId'>) => {
+    async (mealInput: Omit<MealEntry, 'id' | 'userId'>, extra?: MealNutritionExtra) => {
       const uid = user?.uid || 'local_guest';
       const entry: MealEntry = {
         ...mealInput,
         id: makeSafeDocId('meal'),
         userId: uid,
       };
-      setMeals((prev) => [entry, ...prev]);
+      setMeals((prev) => sortMealsDesc([entry, ...prev]));
+      if (extra) {
+        setMealNutritionMap((prev) => ({ ...prev, [entry.id]: extra }));
+      }
       if (user) {
         await saveMealToFirestore(user.uid, entry);
       }
@@ -358,6 +403,12 @@ export function useNutriData() {
   const removeMeal = useCallback(
     async (mealId: string) => {
       setMeals((prev) => prev.filter((m) => m.id !== mealId));
+      setMealNutritionMap((prev) => {
+        if (!(mealId in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[mealId];
+        return copy;
+      });
       if (user && !mealId.startsWith('starter_')) {
         await deleteMealFromFirestore(user.uid, mealId);
       }
@@ -373,11 +424,48 @@ export function useNutriData() {
         id: makeSafeDocId('glc'),
         userId: uid,
       };
-      setGlucoseReadings((prev) => [entry, ...prev]);
+      setGlucoseReadings((prev) => sortGlucoseDesc([entry, ...prev]));
       if (user) {
         await saveGlucoseToFirestore(user.uid, entry);
       }
       return entry;
+    },
+    [user],
+  );
+
+  const removeGlucoseReading = useCallback(
+    async (readingId: string) => {
+      setGlucoseReadings((prev) => prev.filter((r) => r.id !== readingId));
+      if (user && !readingId.startsWith('starter_')) {
+        await deleteGlucoseFromFirestore(user.uid, readingId);
+      }
+    },
+    [user],
+  );
+
+  const addBloodPressureReading = useCallback(
+    async (readingInput: Omit<BloodPressureReading, 'id' | 'userId'>) => {
+      const uid = user?.uid || 'local_guest';
+      const entry: BloodPressureReading = {
+        ...readingInput,
+        id: makeSafeDocId('bp'),
+        userId: uid,
+      };
+      setBloodPressureReadings((prev) => sortBpDesc([entry, ...prev]));
+      if (user) {
+        await saveBloodPressureToFirestore(user.uid, entry);
+      }
+      return entry;
+    },
+    [user],
+  );
+
+  const removeBloodPressureReading = useCallback(
+    async (readingId: string) => {
+      setBloodPressureReadings((prev) => prev.filter((r) => r.id !== readingId));
+      if (user) {
+        await deleteBloodPressureFromFirestore(user.uid, readingId);
+      }
     },
     [user],
   );
@@ -419,7 +507,9 @@ export function useNutriData() {
         allergensFound: alertsFound,
         scannedAtIso: new Date().toISOString(),
       };
-      setScannedProducts((prev) => [record, ...prev.filter((p) => p.barcode !== product.barcode)].slice(0, 25));
+      setScannedProducts((prev) =>
+        [record, ...prev.filter((p) => p.barcode !== product.barcode)].slice(0, 25),
+      );
       if (user) {
         await saveScannedProductToFirestore(user.uid, record);
       }
@@ -434,8 +524,12 @@ export function useNutriData() {
       app: 'NutriSenso PWA',
       gdprReference: 'Reg. UE 2016/679 Art. 20 — Portabilità dei dati',
       profile,
+      energyProfile,
+      waterGlassesToday,
       meals,
+      mealNutritionMap,
       glucoseReadings,
+      bloodPressureReadings,
       chatMessages,
       scannedProducts,
     };
@@ -448,7 +542,17 @@ export function useNutriData() {
     a.download = `nutrisenso-dati-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-  }, [profile, meals, glucoseReadings, chatMessages, scannedProducts]);
+  }, [
+    profile,
+    energyProfile,
+    waterGlassesToday,
+    meals,
+    mealNutritionMap,
+    glucoseReadings,
+    bloodPressureReadings,
+    chatMessages,
+    scannedProducts,
+  ]);
 
   const eraseAllUserData = useCallback(async () => {
     if (user) {
@@ -457,15 +561,25 @@ export function useNutriData() {
     }
     try {
       localStorage.removeItem(LOCAL_STORAGE_KEY);
+      localStorage.removeItem(ENERGY_PROFILE_KEY);
+      localStorage.removeItem(MEAL_NUTRITION_KEY);
+      localStorage.removeItem(ONBOARDING_DONE_KEY);
+      localStorage.removeItem(WATER_LOG_KEY);
+      localStorage.removeItem(FAVORITE_MEALS_KEY);
       localStorage.removeItem('nutrisenso_off_cache_v1');
     } catch {
       // Ignore storage errors
     }
     setProfile(DEFAULT_PROFILE);
+    setEnergyProfile(DEFAULT_ENERGY_PROFILE);
+    setMealNutritionMap({});
     setMeals([]);
     setGlucoseReadings([]);
+    setBloodPressureReadings([]);
     setChatMessages(STARTER_CHAT);
     setScannedProducts([]);
+    setWaterGlassesToday(0);
+    setOnboardingCompleted(false);
     setCloudSynced(false);
   }, [user]);
 
@@ -475,16 +589,28 @@ export function useNutriData() {
     cloudSynced,
     authError,
     profile,
+    energyProfile,
+    mealNutritionMap,
     meals,
     glucoseReadings,
+    bloodPressureReadings,
     chatMessages,
     scannedProducts,
+    onboardingCompleted,
+    waterGlassesToday,
     loginGoogle,
     logout,
     updateProfile,
+    updateEnergyProfile,
+    completeOnboarding,
+    incrementWaterGlass,
+    decrementWaterGlass,
     addMeal,
     removeMeal,
     addGlucoseReading,
+    removeGlucoseReading,
+    addBloodPressureReading,
+    removeBloodPressureReading,
     addChatMessage,
     recordScannedProduct,
     exportAllUserData,

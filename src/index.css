@@ -6,12 +6,63 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+:root {
+  --ns-bg: #FAF7F2;
+  --ns-header-bg: rgba(250, 247, 242, 0.92);
+  --ns-nav-bg: rgba(255, 253, 249, 0.95);
+  --ns-surface: #FFFFFF;
+  --ns-surface-warm: #FFFBF3;
+  --ns-surface-subtle: #FAF6EE;
+  --ns-text-primary: #1F2922;
+  --ns-text-secondary: #4A5B50;
+  --ns-text-muted: #56645B;
+  --ns-border: #E8DFD1;
+  --ns-border-strong: #DDD3C3;
+  --ns-border-width: 1px;
+  --ns-accent: #1E6B4B;
+  --ns-accent-hover: #17553B;
+  --ns-warm-accent: #C4652D;
+  --ns-warning-text: #8A4216;
+  --ns-danger: #B91C1C;
+  --ns-danger-text: #991B1B;
+  --ns-focus-ring: #1E6B4B;
+}
+
+/* Modalità Alto Contrasto: testi più scuri, contrasto WCAG AAA e bordi più marcati */
+html.high-contrast {
+  --ns-bg: #FFFFFF;
+  --ns-header-bg: #FFFFFF;
+  --ns-nav-bg: #FFFFFF;
+  --ns-surface: #FFFFFF;
+  --ns-surface-warm: #F5F2EA;
+  --ns-surface-subtle: #F2EFE6;
+  --ns-text-primary: #090D0B;
+  --ns-text-secondary: #111A14;
+  --ns-text-muted: #1A241E;
+  --ns-border: #1C2620;
+  --ns-border-strong: #090D0B;
+  --ns-border-width: 2px;
+  --ns-accent: #0D4B31;
+  --ns-accent-hover: #073320;
+  --ns-warm-accent: #823408;
+  --ns-warning-text: #692B04;
+  --ns-danger: #990F0F;
+  --ns-danger-text: #7A0909;
+  --ns-focus-ring: #090D0B;
+}
+
 @layer base {
   html {
     font-family: var(--font-sans);
-    background-color: #F8F9F7;
-    color: #14241B;
+    background-color: var(--ns-bg);
+    color: var(--ns-text-primary);
     -webkit-tap-highlight-color: transparent;
+    scroll-behavior: smooth;
+  }
+
+  /* Senior-friendly 1-tap enlarged text mode */
+  html.large-text {
+    font-size: 118%;
   }
 
   h1, h2, .font-editorial {
@@ -24,12 +75,214 @@
   }
 }
 
+/* High-contrast application-wide rules driven by CSS variables */
+html.high-contrast body {
+  background-color: var(--ns-bg);
+  color: var(--ns-text-primary);
+}
+
+html.high-contrast :is(
+  [class~="bg-[#FAF7F2]"],
+  [class~="bg-[#FAF7F2]/92"],
+  [class~="bg-[#FFFDF9]"],
+  [class~="bg-[#FFFDF9]/95"]
+) {
+  background-color: var(--ns-bg);
+}
+
+html.high-contrast :is(
+  [class~="bg-[#FFFBF3]"],
+  [class~="bg-[#FAF6EE]"],
+  [class~="bg-[#FAFBF9]"],
+  [class~="bg-[#F8FAF7]"],
+  [class~="bg-[#F8F9F7]"],
+  [class~="bg-[#F7FAF6]"],
+  [class~="bg-[#F5EFE5]"],
+  [class~="bg-[#F2F5F1]"],
+  [class~="bg-[#F4F8F4]"],
+  [class~="bg-[#F4F8F5]"],
+  [class~="bg-[#F5F9F5]"],
+  [class~="bg-[#F6F8F5]"],
+  [class~="bg-[#F6F9F5]"]
+) {
+  background-color: var(--ns-surface-warm);
+}
+
+html.high-contrast :is(
+  [class~="text-[#1F2922]"],
+  [class~="text-[#14241B]"],
+  [class~="text-[#26382E]"],
+  [class~="text-[#384A3F]"]
+) {
+  color: var(--ns-text-primary);
+}
+
+html.high-contrast :is(
+  [class~="text-[#4A5B50]"],
+  [class~="text-[#4F6256]"],
+  [class~="text-[#526358]"],
+  [class~="text-[#56645B]"],
+  [class~="text-[#596B60]"],
+  [class~="text-[#66736A]"],
+  [class~="text-[#6B5A45]"],
+  [class~="text-[#6B7C71]"],
+  [class~="text-[#7A6852]"],
+  [class~="text-[#7A8A80]"],
+  [class~="text-[#7B847D]"]
+) {
+  color: var(--ns-text-secondary);
+}
+
+html.high-contrast :is(
+  [class~="text-[#1E6B4B]"],
+  [class~="text-[#175138]"]
+) {
+  color: var(--ns-accent);
+}
+
+html.high-contrast :is(
+  [class~="text-[#C4652D]"],
+  [class~="text-[#8A4216]"],
+  [class~="text-[#7C4A10]"],
+  [class~="text-[#92400E]"],
+  [class~="text-[#B45309]"]
+) {
+  color: var(--ns-warning-text);
+}
+
+html.high-contrast :is(
+  [class~="text-[#991B1B]"],
+  [class~="text-[#B91C1C]"],
+  [class~="text-[#7F1D1D]"]
+) {
+  color: var(--ns-danger-text);
+}
+
+html.high-contrast [class~="bg-[#1E6B4B]"] {
+  background-color: var(--ns-accent);
+}
+
+html.high-contrast [class~="bg-[#C4652D]"] {
+  background-color: var(--ns-warm-accent);
+}
+
+html.high-contrast [class~="bg-[#B91C1C]"] {
+  background-color: var(--ns-danger);
+}
+
+/* Bolder, unmistakable outlines on cards, controls, inputs, and dividers */
+html.high-contrast [class~="border"] {
+  border-width: var(--ns-border-width);
+}
+
+html.high-contrast [class~="border-t"] {
+  border-top-width: var(--ns-border-width);
+}
+
+html.high-contrast [class~="border-b"] {
+  border-bottom-width: var(--ns-border-width);
+}
+
+html.high-contrast :is(
+  [class~="border-[#E8DFD1]"],
+  [class~="border-[#E4E9E3]"],
+  [class~="border-[#DDD3C3]"],
+  [class~="border-[#D4DDD3]"],
+  [class~="border-[#EDE0CA]"],
+  [class~="border-[#EDE3D4]"],
+  [class~="border-[#EDF1EC]"],
+  [class~="border-[#EFE6D7]"],
+  [class~="border-[#EFE8DC]"],
+  [class~="border-[#E6ECE5]"],
+  [class~="border-[#C8DFCE]"],
+  [class~="border-[#CDE2D5]"]
+) {
+  border-color: var(--ns-border);
+}
+
+html.high-contrast [class~="border-[#1E6B4B]"] {
+  border-color: var(--ns-accent);
+}
+
+html.high-contrast :is(
+  [class~="border-[#B91C1C]"],
+  [class~="border-[#F2C6C2]"],
+  [class~="border-red-200"]
+) {
+  border-color: var(--ns-danger);
+}
+
+html.high-contrast :is(
+  [class~="border-[#F2D3B8]"],
+  [class~="border-[#F3D7A6]"],
+  [class~="border-amber-200"],
+  [class~="border-amber-300"]
+) {
+  border-color: var(--ns-warm-accent);
+}
+
+html.high-contrast :is(input, textarea, select) {
+  border-width: var(--ns-border-width);
+  border-color: var(--ns-border-strong);
+  color: var(--ns-text-primary);
+  background-color: var(--ns-surface);
+}
+
+html.high-contrast ::placeholder {
+  color: var(--ns-text-muted);
+  opacity: 1;
+}
+
+html.high-contrast :is(button, a, input, textarea, select):focus-visible {
+  outline: 3px solid var(--ns-focus-ring);
+  outline-offset: 2px;
+}
+
+html.high-contrast .recharts-text {
+  fill: var(--ns-text-primary);
+  font-weight: 600;
+}
+
+html.high-contrast .recharts-cartesian-grid line {
+  stroke: #6B7280;
+}
+
 .pb-safe {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
 .pt-safe {
   padding-top: env(safe-area-inset-top);
+}
+
+@media print {
+  body {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .doctor-report-overlay {
+    position: static !important;
+    inset: auto !important;
+    background: #FFFFFF !important;
+    padding: 0 !important;
+    display: block !important;
+    overflow: visible !important;
+  }
+
+  .doctor-report-printable {
+    max-width: 100% !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

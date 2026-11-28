@@ -1,30 +1,62 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   Cloud,
+  Contrast,
   Download,
+  FileText,
+  Flame,
   LogIn,
   LogOut,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Smartphone,
   Trash2,
+  Type as TypeIcon,
   User as UserIcon,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { ALLERGEN_CATALOG, HEALTH_CONDITIONS, MINDFUL_GOALS } from '../data/italianFoods';
+import {
+  ACTIVITY_OPTIONS,
+  calculateEnergyEstimate,
+  WEIGHT_GOAL_OPTIONS,
+} from '../services/energyCalculator';
+import {
+  FOCUS_MODULES,
+  getActiveFocusModules,
+  getProfileCapabilities,
+  type FocusModuleId,
+} from '../services/profileCapabilities';
 import { PWAInstallButton } from './PWAControls';
-import type { UserProfile } from '../types/nutrition';
+import type {
+  ActivityLevel,
+  BiologicalSex,
+  EnergyProfile,
+  UserProfile,
+  WeightGoal,
+} from '../types/nutrition';
 
 interface ProfileViewProps {
   user: User | null;
   cloudSynced: boolean;
   authError: string | null;
   profile: UserProfile;
+  energyProfile: EnergyProfile;
+  largeText: boolean;
+  onToggleLargeText: () => void;
+  highContrast: boolean;
+  onToggleHighContrast: () => void;
   onLoginGoogle: () => Promise<void>;
   onLogout: () => Promise<void>;
   onSaveProfile: (next: UserProfile) => Promise<void>;
+  onToggleFocusModule: (moduleId: FocusModuleId) => Promise<void>;
+  onResetWellness: () => Promise<void>;
+  onUpdateEnergyProfile: (next: EnergyProfile) => void;
+  onOpenDoctorReport: () => void;
   onExportData: () => void;
   onEraseAllData: () => Promise<void>;
 }
@@ -34,9 +66,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   cloudSynced,
   authError,
   profile,
+  energyProfile,
+  largeText,
+  onToggleLargeText,
+  highContrast,
+  onToggleHighContrast,
   onLoginGoogle,
   onLogout,
   onSaveProfile,
+  onToggleFocusModule,
+  onResetWellness,
+  onUpdateEnergyProfile,
+  onOpenDoctorReport,
   onExportData,
   onEraseAllData,
 }) => {
@@ -46,10 +87,29 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [isErasing, setIsErasing] = useState(false);
   const [eraseDone, setEraseDone] = useState(false);
 
+  // Keep form synchronized after Google cloud sync or GDPR reset
+  useEffect(() => {
+    setDraft(profile);
+  }, [profile]);
+
+  const energyEstimate = useMemo(() => calculateEnergyEstimate(energyProfile), [energyProfile]);
+  const draftCapabilities = useMemo(
+    () => getProfileCapabilities(draft, energyProfile.enabled),
+    [draft, energyProfile.enabled],
+  );
+  const activeModules = useMemo(
+    () => getActiveFocusModules(draft, energyProfile),
+    [draft, energyProfile],
+  );
   const hasConsent = Boolean(draft.consentAcceptedAt);
 
   const toggleListItem = (field: 'conditions' | 'allergens' | 'goals', id: string) => {
     setSavedNotice(false);
+    const willActivateWeightGoal =
+      field === 'goals' && id === 'gestione_peso' && !draft.goals.includes('gestione_peso');
+    if (willActivateWeightGoal && !energyProfile.enabled) {
+      onUpdateEnergyProfile({ ...energyProfile, enabled: true });
+    }
     setDraft((prev) => {
       const exists = prev[field].includes(id);
       return {
@@ -92,8 +152,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           Profilo Clinico, Privacy & Cloud
         </h1>
         <p className="text-sm text-[#596B60] mt-1">
-          Personalizza alert allergeni, patologie e target glicemici, gestisci il consenso GDPR e
-          sincronizza i dati storici con Google.
+          {draftCapabilities.showGlycemia
+            ? 'Personalizza percorso, allergeni, patologie e target glicemici, gestisci il consenso GDPR e sincronizza i dati con Google.'
+            : 'Scegli il tuo percorso, personalizza allergeni e obiettivi, gestisci il consenso GDPR e sincronizza i dati con Google.'}
         </p>
       </div>
 
@@ -166,19 +227,77 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             )}
           </section>
 
-          {/* PWA Install & Offline Card */}
-          <section className="bg-white rounded-3xl border border-[#E4E9E3] p-5 space-y-3.5">
+          {/* PWA Install, Large Text & Offline Card */}
+          <section className="bg-white rounded-3xl border border-[#E8DFD1] p-5 space-y-3.5">
             <div className="flex items-center gap-2.5">
-              <Smartphone className="w-5 h-5 text-[#1E6B4B]" />
-              <h2 className="text-base font-semibold text-[#14241B]">App Mobile PWA & Offline</h2>
+              <Smartphone className="w-5 h-5 text-[#C4652D]" />
+              <h2 className="text-base font-semibold text-[#1F2922]">Leggibilità & App sul Telefono</h2>
             </div>
             <p className="text-xs text-[#4A5B50] leading-relaxed">
-              Installa NutriSenso sulla schermata Home del telefono: si aggiorna da sola, funziona
-              offline e salva i tuoi dati localmente sul dispositivo (il cloud Google è facoltativo).
+              Ingrandisci i caratteri o aumenta il contrasto per leggere più comodamente, oppure
+              aggiungi NutriSenso alla schermata Home del telefono per usarla anche senza internet.
             </p>
+            <button
+              type="button"
+              onClick={onToggleLargeText}
+              aria-pressed={largeText}
+              className={`w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition-colors ${
+                largeText
+                  ? 'border-[#1E6B4B] bg-[#1E6B4B] text-white'
+                  : 'border-[#DDD3C3] bg-[#FFFBF3] text-[#1F2922] hover:bg-[#F7EFE0]'
+              }`}
+            >
+              <TypeIcon className="w-4 h-4 shrink-0" />
+              <span>{largeText ? 'Testo grande: attivo (torna normale)' : 'Attiva testo più grande'}</span>
+            </button>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={highContrast}
+              onClick={onToggleHighContrast}
+              className={`w-full min-h-[56px] flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-left transition-colors ${
+                highContrast
+                  ? 'border-[#1E6B4B] bg-[#1E6B4B] text-white'
+                  : 'border-[#DDD3C3] bg-[#FFFBF3] text-[#1F2922] hover:bg-[#F7EFE0]'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Contrast className="w-4 h-4 shrink-0" />
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold leading-tight">
+                    Modalità Alto Contrasto
+                  </span>
+                  <span
+                    className={`block text-[11px] leading-snug mt-0.5 ${
+                      highContrast ? 'text-white/95' : 'text-[#56645B]'
+                    }`}
+                  >
+                    Testi più scuri e bordi più marcati in tutta l&apos;app
+                  </span>
+                </span>
+              </span>
+              <span
+                aria-hidden="true"
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                  highContrast
+                    ? 'border-white bg-white/25'
+                    : 'border-[#9BA89F] bg-[#E8DFD1]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 rounded-full transition-transform ${
+                    highContrast
+                      ? 'translate-x-5 bg-white'
+                      : 'translate-x-1 bg-[#1F2922]'
+                  }`}
+                />
+              </span>
+            </button>
+
             <PWAInstallButton variant="full" />
-            <p className="text-[11px] text-[#6B7C71]">
-              Service Worker Workbox e cache locale abilitati.
+            <p className="text-[11px] text-[#66736A]">
+              I tuoi dati personali restano salvati localmente sul telefono (il cloud Google è facoltativo).
             </p>
           </section>
 
@@ -204,6 +323,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
 
             <div className="space-y-2.5 pt-1">
+              <button
+                type="button"
+                onClick={onOpenDoctorReport}
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#1E6B4B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#17553B] transition-colors"
+              >
+                <FileText className="w-4 h-4" />
+                <span>Riepilogo per il medico (Stampa / PDF)</span>
+              </button>
+
               <button
                 type="button"
                 onClick={onExportData}
@@ -268,6 +396,79 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           onSubmit={(e) => void handleSave(e)}
           className="lg:col-span-8 bg-white rounded-3xl border border-[#E4E9E3] p-5 sm:p-6 space-y-6"
         >
+          {/* Multi-Select Adaptive Modules Selector */}
+          <div className="rounded-2xl border border-[#E8DFD1] bg-[#FFFBF3] p-4 space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="flex items-start gap-2.5">
+                <SlidersHorizontal className="w-4 h-4 text-[#C4652D] shrink-0 mt-0.5" />
+                <div>
+                  <h2 className="text-sm font-semibold text-[#1F2922]">
+                    Combina i tuoi obiettivi (puoi attivarne più di uno)
+                  </h2>
+                  <p className="text-xs text-[#56645B] mt-0.5 leading-relaxed">
+                    Puoi combinare ad esempio <strong>Diabete + Controllo peso + Pressione</strong>:
+                    le sezioni <strong>Glicemia</strong>, <strong>Pressione</strong> e il bilancio{' '}
+                    <strong>kcal</strong> si attivano o si nascondono in automatico.
+                  </p>
+                </div>
+              </div>
+              {activeModules.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSavedNotice(true);
+                    void onResetWellness();
+                  }}
+                  className="min-h-[36px] rounded-lg border border-[#DDD3C3] bg-white px-3 py-1 text-xs font-medium text-[#56645B] hover:text-[#1F2922] hover:bg-[#F5EFE5] transition-colors shrink-0"
+                >
+                  Torna a solo benessere
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {FOCUS_MODULES.map((mod) => {
+                const isActive = activeModules.includes(mod.id);
+                return (
+                  <button
+                    key={mod.id}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => {
+                      setSavedNotice(true);
+                      void onToggleFocusModule(mod.id);
+                    }}
+                    className={`min-h-[54px] text-left rounded-xl border p-3 transition-colors flex items-start justify-between gap-2 ${
+                      isActive
+                        ? 'border-[#1E6B4B] bg-[#1E6B4B] text-white'
+                        : 'border-[#E4D9C7] bg-white text-[#1F2922] hover:bg-[#F7EFE0]'
+                    }`}
+                  >
+                    <span className="min-w-0">
+                      <span className="text-sm font-semibold block leading-tight">{mod.label}</span>
+                      <span
+                        className={`text-[11px] block mt-0.5 leading-snug ${
+                          isActive ? 'text-white/90' : 'text-[#56645B]'
+                        }`}
+                      >
+                        {mod.shortDesc}
+                      </span>
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${
+                        isActive
+                          ? 'border-white bg-white/20 text-white'
+                          : 'border-[#C8BEB0] bg-[#FAF7F2]'
+                      }`}
+                    >
+                      {isActive && <Check className="w-3.5 h-3.5" />}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Explicit GDPR Art. 9 & Clinical Consent Box */}
           <div className="rounded-2xl border border-[#D4DDD3] bg-[#F7FAF6] p-4 space-y-3">
             <div className="flex items-start gap-3">
@@ -382,41 +583,290 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
           </div>
 
-          {/* Glycemic Target Range */}
-          <div className="space-y-3 pt-4 border-t border-[#EDF1EC]">
-            <h2 className="text-base font-semibold text-[#14241B]">
-              Intervallo Glicemico Target (mg/dL)
-            </h2>
-            <div className="grid grid-cols-2 gap-4 max-w-md">
-              <div>
-                <label className="block text-xs text-[#596B60] mb-1">Minimo (60–110)</label>
-                <input
-                  type="number"
-                  min={60}
-                  max={110}
-                  value={draft.glycemicTargetMin}
-                  onChange={(e) => {
-                    setSavedNotice(false);
-                    setDraft((p) => ({ ...p, glycemicTargetMin: Number(e.target.value) || 70 }));
-                  }}
-                  className="w-full min-h-[44px] rounded-xl border border-[#D4DDD3] bg-[#FAFBF9] px-3.5 py-2 text-sm font-mono tabular-nums text-[#14241B]"
-                />
+          {/* Glycemic Target Range — shown only when diabetes or glycemic stability is active */}
+          {draftCapabilities.showGlycemia && (
+            <div className="space-y-3 pt-4 border-t border-[#EDF1EC]">
+              <h2 className="text-base font-semibold text-[#14241B]">
+                Intervallo Glicemico Target (mg/dL)
+              </h2>
+              <p className="text-xs text-[#596B60]">
+                Scegli una fascia di riferimento rapida oppure inserisci i valori indicati dal tuo
+                diabetologo.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { label: 'Standard (70–180)', min: 70, max: 180 },
+                  { label: 'Anziano prudente (90–180)', min: 90, max: 180 },
+                  { label: 'Gravidanza (70–140)', min: 70, max: 140 },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      setSavedNotice(false);
+                      setDraft((p) => ({
+                        ...p,
+                        glycemicTargetMin: preset.min,
+                        glycemicTargetMax: preset.max,
+                      }));
+                    }}
+                    className={`min-h-[40px] rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
+                      draft.glycemicTargetMin === preset.min &&
+                      draft.glycemicTargetMax === preset.max
+                        ? 'border-[#1E6B4B] bg-[#F2F8F4] text-[#14241B]'
+                        : 'border-[#E4E9E3] bg-[#FAFBF9] text-[#4A5B50] hover:bg-[#F2F5F1]'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
               </div>
-              <div>
-                <label className="block text-xs text-[#596B60] mb-1">Massimo (120–240)</label>
-                <input
-                  type="number"
-                  min={120}
-                  max={240}
-                  value={draft.glycemicTargetMax}
-                  onChange={(e) => {
-                    setSavedNotice(false);
-                    setDraft((p) => ({ ...p, glycemicTargetMax: Number(e.target.value) || 180 }));
-                  }}
-                  className="w-full min-h-[44px] rounded-xl border border-[#D4DDD3] bg-[#FAFBF9] px-3.5 py-2 text-sm font-mono tabular-nums text-[#14241B]"
-                />
+              <div className="grid grid-cols-2 gap-4 max-w-md">
+                <div>
+                  <label className="block text-xs text-[#596B60] mb-1">Minimo (60–110)</label>
+                  <input
+                    type="number"
+                    min={60}
+                    max={110}
+                    value={draft.glycemicTargetMin}
+                    onChange={(e) => {
+                      setSavedNotice(false);
+                      setDraft((p) => ({ ...p, glycemicTargetMin: Number(e.target.value) || 70 }));
+                    }}
+                    className="w-full min-h-[44px] rounded-xl border border-[#D4DDD3] bg-[#FAFBF9] px-3.5 py-2 text-sm font-mono tabular-nums text-[#14241B]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-[#596B60] mb-1">Massimo (120–240)</label>
+                  <input
+                    type="number"
+                    min={120}
+                    max={240}
+                    value={draft.glycemicTargetMax}
+                    onChange={(e) => {
+                      setSavedNotice(false);
+                      setDraft((p) => ({ ...p, glycemicTargetMax: Number(e.target.value) || 180 }));
+                    }}
+                    className="w-full min-h-[44px] rounded-xl border border-[#D4DDD3] bg-[#FAFBF9] px-3.5 py-2 text-sm font-mono tabular-nums text-[#14241B]"
+                  />
+                </div>
               </div>
             </div>
+          )}
+
+          {/* Optional Mindful Energy & Overweight Calculator (Saved locally on device) */}
+          <div className="space-y-4 pt-4 border-t border-[#EDF1EC]">
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <Flame className="w-4 h-4 text-[#C4652D]" />
+                  <h2 className="text-base font-semibold text-[#14241B]">
+                    Fabbisogno Energetico & Gestione del Peso (Facoltativo)
+                  </h2>
+                </div>
+                <p className="text-xs text-[#596B60]">
+                  Calcola localmente (formula Mifflin-St Jeor) una fascia calorica serena e sicura
+                  per accompagnare un calo graduale in caso di sovrappeso.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={energyProfile.enabled}
+              onClick={() =>
+                onUpdateEnergyProfile({ ...energyProfile, enabled: !energyProfile.enabled })
+              }
+              className={`w-full min-h-[54px] flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition-colors ${
+                energyProfile.enabled
+                  ? 'border-[#1E6B4B] bg-[#F2F8F4] text-[#14241B]'
+                  : 'border-[#E4E9E3] bg-[#FAFBF9] text-[#14241B] hover:bg-[#F5EFE5]'
+              }`}
+            >
+              <div className="min-w-0">
+                <span className="block text-sm font-semibold">
+                  Mostra stima kcal nel Diario e nella Guida
+                </span>
+                <span className="block text-xs text-[#596B60] mt-0.5">
+                  {energyProfile.enabled
+                    ? 'Attivo: vedrai il bilancio kcal giornaliero senza giudizio'
+                    : 'Disattivo: nessuna cifra sulle calorie mostrata nel Diario'}
+                </span>
+              </div>
+              <span
+                aria-hidden="true"
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                  energyProfile.enabled
+                    ? 'border-[#1E6B4B] bg-[#1E6B4B]'
+                    : 'border-[#9BA89F] bg-[#E8DFD1]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 rounded-full transition-transform ${
+                    energyProfile.enabled
+                      ? 'translate-x-5 bg-white'
+                      : 'translate-x-1 bg-[#1F2922]'
+                  }`}
+                />
+              </span>
+            </button>
+
+            {energyProfile.enabled && (
+              <div className="rounded-2xl border border-[#E8DFD1] bg-[#FFFBF3] p-4 sm:p-5 space-y-4">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-xs text-[#596B60] mb-1">Sesso biologico</label>
+                    <select
+                      value={energyProfile.sex}
+                      onChange={(e) =>
+                        onUpdateEnergyProfile({
+                          ...energyProfile,
+                          sex: e.target.value as BiologicalSex,
+                        })
+                      }
+                      className="w-full min-h-[44px] rounded-xl border border-[#D4DDD3] bg-white px-3 py-2 text-sm text-[#14241B]"
+                    >
+                      <option value="donna">Donna</option>
+                      <option value="uomo">Uomo</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#596B60] mb-1">Età (anni)</label>
+                    <input
+                      type="number"
+                      min={18}
+                      max={100}
+                      value={energyProfile.age}
+                      onChange={(e) =>
+                        onUpdateEnergyProfile({
+                          ...energyProfile,
+                          age: Number(e.target.value) || 60,
+                        })
+                      }
+                      className="w-full min-h-[44px] rounded-xl border border-[#D4DDD3] bg-white px-3 py-2 text-sm font-mono tabular-nums text-[#14241B]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#596B60] mb-1">Altezza (cm)</label>
+                    <input
+                      type="number"
+                      min={120}
+                      max={220}
+                      value={energyProfile.heightCm}
+                      onChange={(e) =>
+                        onUpdateEnergyProfile({
+                          ...energyProfile,
+                          heightCm: Number(e.target.value) || 165,
+                        })
+                      }
+                      className="w-full min-h-[44px] rounded-xl border border-[#D4DDD3] bg-white px-3 py-2 text-sm font-mono tabular-nums text-[#14241B]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#596B60] mb-1">Peso (kg)</label>
+                    <input
+                      type="number"
+                      min={35}
+                      max={220}
+                      step="0.5"
+                      value={energyProfile.weightKg}
+                      onChange={(e) =>
+                        onUpdateEnergyProfile({
+                          ...energyProfile,
+                          weightKg: Number(e.target.value) || 70,
+                        })
+                      }
+                      className="w-full min-h-[44px] rounded-xl border border-[#D4DDD3] bg-white px-3 py-2 text-sm font-mono tabular-nums text-[#14241B]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-[#596B60] mb-1">
+                      Movimento quotidiano
+                    </label>
+                    <select
+                      value={energyProfile.activityLevel}
+                      onChange={(e) =>
+                        onUpdateEnergyProfile({
+                          ...energyProfile,
+                          activityLevel: e.target.value as ActivityLevel,
+                        })
+                      }
+                      className="w-full min-h-[44px] rounded-xl border border-[#D4DDD3] bg-white px-3 py-2 text-sm text-[#14241B]"
+                    >
+                      {ACTIVITY_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label} — {opt.description}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#596B60] mb-1">Obiettivo peso</label>
+                    <select
+                      value={energyProfile.weightGoal}
+                      onChange={(e) =>
+                        onUpdateEnergyProfile({
+                          ...energyProfile,
+                          weightGoal: e.target.value as WeightGoal,
+                        })
+                      }
+                      className="w-full min-h-[44px] rounded-xl border border-[#D4DDD3] bg-white px-3 py-2 text-sm text-[#14241B]"
+                    >
+                      {WEIGHT_GOAL_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Live Calculated Summary */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+                  <div className="rounded-xl bg-white border border-[#E8DFD1] p-3">
+                    <span className="text-[11px] text-[#596B60] block">IMC (BMI)</span>
+                    <span className="text-base font-semibold font-mono tabular-nums text-[#14241B]">
+                      {energyEstimate.bmi}
+                    </span>
+                    <span className="text-[11px] text-[#596B60] block mt-0.5">
+                      {energyEstimate.bmiLabel}
+                    </span>
+                  </div>
+                  <div className="rounded-xl bg-white border border-[#E8DFD1] p-3">
+                    <span className="text-[11px] text-[#596B60] block">Fabbisogno (TDEE)</span>
+                    <span className="text-base font-semibold font-mono tabular-nums text-[#14241B]">
+                      ~{energyEstimate.tdeeKcal} kcal
+                    </span>
+                    <span className="text-[11px] text-[#596B60] block mt-0.5">Mantenimento</span>
+                  </div>
+                  <div className="rounded-xl bg-[#F2F8F4] border border-[#C8DFCE] p-3">
+                    <span className="text-[11px] text-[#4F6256] block">Fascia consigliata</span>
+                    <span className="text-base font-semibold font-mono tabular-nums text-[#1E6B4B]">
+                      {energyEstimate.targetKcalMin}–{energyEstimate.targetKcalMax}
+                    </span>
+                    <span className="text-[11px] text-[#4F6256] block mt-0.5">kcal / giorno</span>
+                  </div>
+                  <div className="rounded-xl bg-white border border-[#E8DFD1] p-3">
+                    <span className="text-[11px] text-[#596B60] block">Proteine utili</span>
+                    <span className="text-base font-semibold font-mono tabular-nums text-[#C4652D]">
+                      ~{energyEstimate.proteinTargetGrams} g
+                    </span>
+                    <span className="text-[11px] text-[#596B60] block mt-0.5">
+                      Per proteggere i muscoli
+                    </span>
+                  </div>
+                </div>
+
+                <p className="text-xs text-[#4A5B50] leading-relaxed">
+                  {energyEstimate.safetyNote} I dati peso/altezza restano salvati solo sul tuo
+                  dispositivo.
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Save Button */}

@@ -127,6 +127,28 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidBloodPressureReading(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'systolic', 'diastolic', 'pulse',
+          'context', 'arm', 'note', 'recordedAt', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'systolic', 'diastolic', 'pulse',
+          'context', 'arm', 'note', 'recordedAt', 'createdAt'
+        ])
+        && data.userId is string && data.userId == request.auth.uid && data.userId == userId
+        && isValidId(data.userId)
+        && data.systolic is number && data.systolic >= 60 && data.systolic <= 260
+        && data.diastolic is number && data.diastolic >= 35 && data.diastolic <= 160
+        && data.systolic > data.diastolic
+        && data.pulse is number && ((data.pulse == 0) || (data.pulse >= 30 && data.pulse <= 220))
+        && data.context in ['mattina_riposo', 'sera_riposo', 'post_attivita', 'sintomi', 'controllo_medico']
+        && data.arm in ['sinistro', 'destro']
+        && data.note is string && data.note.size() <= 300
+        && data.recordedAt is string && data.recordedAt.size() >= 10 && data.recordedAt.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
     function isValidChatMessage(data, userId) {
       return data.keys().hasAll([
           'userId', 'role', 'content', 'attachedProductBarcode',
@@ -247,6 +269,23 @@ service cloud.firestore {
           && isValidId(readingId)
           && isOwner(userId)
           && isValidGlucoseReading(incoming(), userId)
+          && incoming().createdAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(userId) && isValidId(readingId) && isOwner(userId);
+      }
+
+      // --- /users/{userId}/bloodPressureReadings/{readingId} ---
+      match /bloodPressureReadings/{readingId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(readingId) && isOwner(userId);
+        allow list: if isSignedIn() && isOwner(userId) && existing().userId == request.auth.uid;
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(readingId)
+          && isOwner(userId)
+          && isValidBloodPressureReading(incoming(), userId)
           && incoming().createdAt == request.time
           && parentUserExists(userId);
 
