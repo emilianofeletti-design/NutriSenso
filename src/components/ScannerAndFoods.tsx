@@ -5,6 +5,8 @@ import {
   BookOpen,
   Camera,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Loader2,
   MessageSquare,
   Plus,
@@ -13,6 +15,7 @@ import {
   ShieldAlert,
   StopCircle,
   WifiOff,
+  X,
 } from 'lucide-react';
 import {
   ALLERGEN_CATALOG,
@@ -21,10 +24,15 @@ import {
   QUICK_ITALIAN_BARCODES,
 } from '../data/italianFoods';
 import { lookupBarcodeOpenFoodFacts, searchOpenFoodFacts } from '../services/api';
-import { calculateFoodKcalPer100g } from '../services/energyCalculator';
 import { creaFoodToInspectableProduct, searchItalianFoods } from '../services/foodSearch';
+import {
+  computePortionMacros,
+  getDefaultMealTypeByHour,
+  MEAL_TYPE_OPTIONS,
+} from '../services/nutriUtils';
 import { getProfileCapabilities } from '../services/profileCapabilities';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { UndoToastBanner } from './UndoToastBanner';
 import type {
   CreaFoodItem,
   MealEntry,
@@ -48,21 +56,7 @@ interface ScannerAndFoodsProps {
     meal: Omit<MealEntry, 'id' | 'userId'>,
     extra?: MealNutritionExtra,
   ) => Promise<MealEntry>;
-}
-
-const SCANNER_MEAL_TYPES: Array<{ id: MealType; label: string }> = [
-  { id: 'colazione', label: 'Colazione' },
-  { id: 'pranzo', label: 'Pranzo' },
-  { id: 'cena', label: 'Cena' },
-  { id: 'spuntino', label: 'Spuntino' },
-];
-
-function getDefaultMealTypeByHour(): MealType {
-  const h = new Date().getHours();
-  if (h < 11) return 'colazione';
-  if (h < 15) return 'pranzo';
-  if (h < 19) return 'spuntino';
-  return 'cena';
+  onDeleteMeal?: (mealId: string) => Promise<void>;
 }
 
 const CREA_CATEGORIES = [
@@ -174,6 +168,7 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
   onRecordScan,
   onSendProductToChat,
   onLogProductAsMeal,
+  onDeleteMeal,
 }) => {
   const isOnline = useOnlineStatus();
   const capabilities = getProfileCapabilities(profile);
@@ -185,12 +180,14 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
   const [searchResults, setSearchResults] = useState<OpenFoodFactsProduct[]>([]);
   const [activeProduct, setActiveProduct] = useState<OpenFoodFactsProduct | null>(null);
   const [portionGrams, setPortionGrams] = useState(100);
+  const [portionGramsInput, setPortionGramsInput] = useState('100');
   const [logMealType, setLogMealType] = useState<MealType>(() => getDefaultMealTypeByHour());
   const [isLoadingProduct, setIsLoadingProduct] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const [scannerError, setScannerError] = useState<string | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
-  const [loggedToast, setLoggedToast] = useState<string | null>(null);
+  const [showQuickBarcodes, setShowQuickBarcodes] = useState(false);
+  const [loggedToast, setLoggedToast] = useState<{ mealId: string; message: string } | null>(null);
 
   // Offline CREA tables state
   const [creaSearch, setCreaSearch] = useState('');
@@ -235,6 +232,7 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
       const product = await lookupBarcodeOpenFoodFacts(code);
       setActiveProduct(product);
       setPortionGrams(100);
+      setPortionGramsInput('100');
       const alerts = evaluateProductAlerts(product, profile.allergens, profile.conditions);
       await onRecordScan(product, [...alerts.critical, ...alerts.cautions]);
     } catch (err) {
@@ -295,6 +293,7 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
     setLoggedToast(null);
     setActiveProduct(product);
     setPortionGrams(food.creaPortionGrams);
+    setPortionGramsInput(String(food.creaPortionGrams));
     setSubTab('scanner');
   };
 
@@ -318,19 +317,15 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
     }
   };
 
+  const activePortion = useMemo(
+    () => (activeProduct ? computePortionMacros(activeProduct, portionGrams) : null),
+    [activeProduct, portionGrams],
+  );
+
   const handleLogActiveProduct = async () => {
-    if (!activeProduct) return;
-    const factor = portionGrams / 100;
+    if (!activeProduct || !activePortion) return;
     const alerts = evaluateProductAlerts(activeProduct, profile.allergens, profile.conditions);
-    const carbs = Math.round(activeProduct.carbsPer100g * factor * 10) / 10;
-    const fiber = Math.round(activeProduct.fiberPer100g * factor * 10) / 10;
-    const sugars = Math.round(activeProduct.sugarsPer100g * factor * 10) / 10;
-    const protein = Math.round(activeProduct.proteinPer100g * factor * 10) / 10;
-    const fat = Math.round(activeProduct.fatPer100g * factor * 10) / 10;
-    const kcal =
-      activeProduct.kcalPer100g > 0
-        ? Math.round(activeProduct.kcalPer100g * factor)
-        : Math.round(carbs * 4 + protein * 4 + fat * 9);
+    const { carbs, fiber, sugars, protein, fat, kcal } = activePortion;
 
     const inferredGroup =
       activeProduct.novaGroup === 4 || activeProduct.sugarsPer100g >= 15
@@ -343,7 +338,7 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
 
     const isLocalCatalogFood = activeProduct.barcode.startsWith('CREA-');
 
-    await onLogProductAsMeal(
+    const created = await onLogProductAsMeal(
       {
         title: `${activeProduct.name}${!isLocalCatalogFood && activeProduct.brand ? ` (${activeProduct.brand})` : ''} — ${portionGrams}g`,
         mealType: logMealType,
@@ -382,8 +377,11 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
       { kcal, proteinGrams: protein, fatGrams: fat },
     );
     const mealLabel =
-      SCANNER_MEAL_TYPES.find((t) => t.id === logMealType)?.label.toLowerCase() || logMealType;
-    setLoggedToast(`Salvato nel diario come ${mealLabel} (${portionGrams}g).`);
+      MEAL_TYPE_OPTIONS.find((t) => t.id === logMealType)?.label.toLowerCase() || logMealType;
+    setLoggedToast({
+      mealId: created.id,
+      message: `Salvato nel diario come ${mealLabel}: ${activeProduct.name} (${portionGrams}g).`,
+    });
   };
 
   const activeAlerts = activeProduct
@@ -433,7 +431,7 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
             onClick={() => {
               setSubTab('scanner');
             }}
-            className={`min-h-[42px] px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
+            className={`min-h-[44px] px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
               subTab === 'scanner'
                 ? 'bg-white text-[#14241B] shadow-xs'
                 : 'text-[#526358] hover:text-[#14241B]'
@@ -448,7 +446,7 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
               void stopCamera();
               setSubTab('crea');
             }}
-            className={`min-h-[42px] px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
+            className={`min-h-[44px] px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
               subTab === 'crea'
                 ? 'bg-white text-[#14241B] shadow-xs'
                 : 'text-[#526358] hover:text-[#14241B]'
@@ -525,27 +523,41 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                 </button>
               </form>
 
-              {/* Quick Italian Products Barcodes */}
+              {/* Quick Italian Products Barcodes (Collapsible) */}
               <div className="pt-2 border-t border-[#EDF1EC] space-y-2">
-                <p className="text-xs text-[#596B60]">Test rapido prodotti italiani comuni</p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {QUICK_ITALIAN_BARCODES.map((item) => (
-                    <button
-                      key={item.barcode}
-                      type="button"
-                      onClick={() => {
-                        setBarcodeInput(item.barcode);
-                        void fetchBarcode(item.barcode);
-                      }}
-                      className="text-left min-h-[44px] rounded-xl border border-[#E4E9E3] px-3 py-2 text-xs text-[#26382E] hover:border-[#1E6B4B]/50 hover:bg-[#F7FAF6] transition-colors"
-                    >
-                      <span className="font-medium block truncate">{item.label}</span>
-                      <span className="font-mono text-[11px] text-[#6B7C71] tabular-nums">
-                        {item.barcode}
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                <button
+                  type="button"
+                  aria-expanded={showQuickBarcodes}
+                  onClick={() => setShowQuickBarcodes((prev) => !prev)}
+                  className="w-full min-h-[36px] flex items-center justify-between gap-2 text-xs font-medium text-[#596B60] hover:text-[#14241B] transition-colors"
+                >
+                  <span>Esempi rapidi senza fotocamera</span>
+                  {showQuickBarcodes ? (
+                    <ChevronUp className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 shrink-0" />
+                  )}
+                </button>
+                {showQuickBarcodes && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {QUICK_ITALIAN_BARCODES.map((item) => (
+                      <button
+                        key={item.barcode}
+                        type="button"
+                        onClick={() => {
+                          setBarcodeInput(item.barcode);
+                          void fetchBarcode(item.barcode);
+                        }}
+                        className="text-left min-h-[44px] rounded-xl border border-[#E4E9E3] px-3 py-2 text-xs text-[#26382E] hover:border-[#1E6B4B]/50 hover:bg-[#F7FAF6] transition-colors"
+                      >
+                        <span className="font-medium block truncate">{item.label}</span>
+                        <span className="font-mono text-[11px] text-[#6B7C71] tabular-nums">
+                          {item.barcode}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -567,8 +579,21 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Es. cetrioli, pasta integrale, yogurt greco, ceci…"
-                    className="w-full min-h-[44px] rounded-xl border border-[#D4DDD3] bg-[#FAFBF9] pl-10 pr-3.5 py-2 text-sm text-[#14241B] focus:outline-none focus:border-[#1E6B4B] focus:bg-white"
+                    className="w-full min-h-[44px] rounded-xl border border-[#D4DDD3] bg-[#FAFBF9] pl-10 pr-9 py-2 text-sm text-[#14241B] focus:outline-none focus:border-[#1E6B4B] focus:bg-white"
                   />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setSearchResults([]);
+                      }}
+                      aria-label="Pulisci ricerca"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-[#596B60] hover:text-[#14241B]"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
                 <button
                   type="submit"
@@ -594,7 +619,7 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                   </p>
                   <div className="divide-y divide-[#EDF1EC] rounded-2xl border border-[#E4E9E3] bg-[#FAFBF9] px-2.5">
                     {instantLocalSearchMatches.map((food) => {
-                      const kcal100 = calculateFoodKcalPer100g(food);
+                      const { kcalPer100g } = computePortionMacros(food, 100);
                       return (
                         <button
                           key={food.id}
@@ -611,7 +636,7 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                           <span className="text-xs font-mono tabular-nums text-[#1E6B4B] font-semibold shrink-0">
                             {capabilities.showGlycemia
                               ? `CHO ${food.carbsPer100g}g`
-                              : `${kcal100} kcal`}
+                              : `${kcalPer100g} kcal`}
                           </span>
                         </button>
                       );
@@ -631,8 +656,10 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                         key={`${p.barcode}-${p.name}`}
                         type="button"
                         onClick={() => {
+                          setLoggedToast(null);
                           setActiveProduct(p);
                           setPortionGrams(100);
+                          setPortionGramsInput('100');
                           const alerts = evaluateProductAlerts(
                             p,
                             profile.allergens,
@@ -651,10 +678,7 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                         <span className="text-xs font-mono tabular-nums text-[#14241B] shrink-0">
                           {capabilities.showGlycemia
                             ? `CHO ${p.carbsPer100g}g`
-                            : `${Math.round(
-                                p.kcalPer100g ||
-                                  p.carbsPer100g * 4 + p.proteinPer100g * 4 + p.fatPer100g * 9,
-                              )} kcal`}
+                            : `${computePortionMacros(p, 100).kcal} kcal`}
                         </span>
                       </button>
                     ))}
@@ -774,69 +798,95 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                         ? 'Calcolatore accurato carboidrati per porzione'
                         : 'Valori nutrizionali per porzione'}
                     </label>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[50, 100, 150].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => {
+                            setPortionGrams(preset);
+                            setPortionGramsInput(String(preset));
+                          }}
+                          className={`min-h-[36px] px-2.5 rounded-lg text-xs font-mono tabular-nums font-semibold transition-colors ${
+                            portionGrams === preset
+                              ? 'bg-[#1E6B4B] text-white'
+                              : 'border border-[#D4DDD3] bg-white text-[#384A3F] hover:bg-[#EAF3ED]'
+                          }`}
+                        >
+                          {preset}g
+                        </button>
+                      ))}
                       <input
                         id="portion-grams"
                         type="number"
-                        min={5}
-                        max={500}
+                        inputMode="numeric"
+                        min={1}
+                        max={1000}
                         step={5}
-                        value={portionGrams}
-                        onChange={(e) =>
-                          setPortionGrams(Math.max(1, Math.min(500, Number(e.target.value) || 100)))
-                        }
-                        className="w-20 min-h-[38px] rounded-lg border border-[#D4DDD3] bg-white px-2.5 py-1 text-sm font-mono tabular-nums text-right text-[#14241B]"
+                        value={portionGramsInput}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setPortionGramsInput(raw);
+                          const parsed = Number(raw);
+                          if (raw.trim() !== '' && Number.isFinite(parsed) && parsed >= 1 && parsed <= 1000) {
+                            setPortionGrams(Math.round(parsed));
+                          }
+                        }}
+                        onBlur={() => {
+                          const parsed = Number(portionGramsInput);
+                          const clamped =
+                            Number.isFinite(parsed) && parsed >= 1
+                              ? Math.min(1000, Math.round(parsed))
+                              : 100;
+                          setPortionGrams(clamped);
+                          setPortionGramsInput(String(clamped));
+                        }}
+                        className="w-20 min-h-[40px] rounded-lg border border-[#D4DDD3] bg-white px-2.5 py-1 text-sm font-mono tabular-nums text-right text-[#14241B] focus:outline-none focus:border-[#1E6B4B]"
                       />
                       <span className="text-xs text-[#596B60]">g</span>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 pt-1 text-xs">
-                    <div>
-                      <span className="text-[#596B60] block">Energia</span>
-                      <span className="text-base font-mono tabular-nums font-semibold text-[#C4652D]">
-                        {Math.round(
-                          ((activeProduct.kcalPer100g ||
-                            activeProduct.carbsPer100g * 4 +
-                              activeProduct.proteinPer100g * 4 +
-                              activeProduct.fatPer100g * 9) *
-                            portionGrams) /
-                            100,
-                        )}{' '}
-                        kcal
-                      </span>
+                  {activePortion && (
+                    <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 pt-1 text-xs">
+                      <div>
+                        <span className="text-[#596B60] block">Energia</span>
+                        <span className="text-base font-mono tabular-nums font-semibold text-[#C4652D]">
+                          {activePortion.kcal} kcal
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[#596B60] block">Carboidrati</span>
+                        <span className="text-base font-mono tabular-nums font-semibold text-[#14241B]">
+                          {activePortion.carbs.toFixed(1)} g
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[#596B60] block">di cui Zuccheri</span>
+                        <span className="text-base font-mono tabular-nums font-semibold text-[#14241B]">
+                          {activePortion.sugars.toFixed(1)} g
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[#596B60] block">Fibre</span>
+                        <span className="text-base font-mono tabular-nums font-semibold text-[#1E6B4B]">
+                          {activePortion.fiber.toFixed(1)} g
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[#596B60] block">Proteine</span>
+                        <span className="text-base font-mono tabular-nums font-semibold text-[#14241B]">
+                          {activePortion.protein.toFixed(1)} g
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[#596B60] block">Sale</span>
+                        <span className="text-base font-mono tabular-nums font-semibold text-[#14241B]">
+                          {activePortion.salt.toFixed(2)} g
+                        </span>
+                      </div>
                     </div>
-                    <div>
-                      <span className="text-[#596B60] block">Carboidrati</span>
-                      <span className="text-base font-mono tabular-nums font-semibold text-[#14241B]">
-                        {((activeProduct.carbsPer100g * portionGrams) / 100).toFixed(1)} g
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[#596B60] block">di cui Zuccheri</span>
-                      <span className="text-base font-mono tabular-nums font-semibold text-[#14241B]">
-                        {((activeProduct.sugarsPer100g * portionGrams) / 100).toFixed(1)} g
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[#596B60] block">Fibre</span>
-                      <span className="text-base font-mono tabular-nums font-semibold text-[#1E6B4B]">
-                        {((activeProduct.fiberPer100g * portionGrams) / 100).toFixed(1)} g
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[#596B60] block">Proteine</span>
-                      <span className="text-base font-mono tabular-nums font-semibold text-[#14241B]">
-                        {((activeProduct.proteinPer100g * portionGrams) / 100).toFixed(1)} g
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[#596B60] block">Sale</span>
-                      <span className="text-base font-mono tabular-nums font-semibold text-[#14241B]">
-                        {((activeProduct.saltPer100g * portionGrams) / 100).toFixed(2)} g
-                      </span>
-                    </div>
-                  </div>
+                  )}
                 </div>
 
                 {/* Ingredients / CREA Guidance */}
@@ -854,7 +904,20 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                 )}
 
                 {loggedToast && (
-                  <p className="text-xs font-medium text-[#1E6B4B]">{loggedToast}</p>
+                  <UndoToastBanner
+                    message={loggedToast.message}
+                    tone="success"
+                    onUndo={
+                      onDeleteMeal
+                        ? () => {
+                            void onDeleteMeal(loggedToast.mealId);
+                            setLoggedToast(null);
+                          }
+                        : undefined
+                    }
+                    onDismiss={() => setLoggedToast(null)}
+                    dismissAriaLabel="Chiudi conferma pasto"
+                  />
                 )}
 
                 {/* Meal Type Selector for Direct Diary Logging */}
@@ -863,12 +926,12 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                     In quale pasto vuoi aggiungerlo?
                   </p>
                   <div className="grid grid-cols-4 gap-1 p-1 bg-[#F2F5F1] rounded-xl">
-                    {SCANNER_MEAL_TYPES.map((mt) => (
+                    {MEAL_TYPE_OPTIONS.map((mt) => (
                       <button
                         key={mt.id}
                         type="button"
                         onClick={() => setLogMealType(mt.id)}
-                        className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors ${
+                        className={`min-h-[44px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                           logMealType === mt.id
                             ? 'bg-white text-[#14241B] shadow-xs'
                             : 'text-[#596B60] hover:text-[#14241B]'
@@ -991,8 +1054,18 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                   value={creaSearch}
                   onChange={(e) => setCreaSearch(e.target.value)}
                   placeholder="Cerca tra gli alimenti italiani offline (es. cetrioli, salmone, farro, ceci, fragole)…"
-                  className="w-full min-h-[44px] rounded-xl border border-[#D4DDD3] bg-[#FAFBF9] pl-10 pr-4 py-2 text-sm text-[#14241B] focus:outline-none focus:border-[#1E6B4B] focus:bg-white"
+                  className="w-full min-h-[44px] rounded-xl border border-[#D4DDD3] bg-[#FAFBF9] pl-10 pr-9 py-2 text-sm text-[#14241B] focus:outline-none focus:border-[#1E6B4B] focus:bg-white"
                 />
+                {creaSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setCreaSearch('')}
+                    aria-label="Pulisci filtro alimenti"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-[#596B60] hover:text-[#14241B]"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
               </div>
               <p className="text-xs text-[#1E6B4B] font-medium whitespace-nowrap">
                 {filteredCreaFoods.length} alimenti trovati ({combinedLocalFoods.length} totali offline)
@@ -1010,7 +1083,7 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                   key={cat}
                   type="button"
                   onClick={() => setCreaCategory(cat)}
-                  className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  className={`min-h-[44px] px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                     creaCategory === cat
                       ? 'bg-[#1E6B4B] text-white'
                       : 'bg-[#F2F5F1] text-[#384A3F] hover:bg-[#E6ECE5]'
@@ -1025,10 +1098,14 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {filteredCreaFoods.slice(0, visibleCreaCount).map((food) => {
               const matchedAllergens = hasUserAllergenInCrea(food);
-              const carbsPerPortion = ((food.carbsPer100g * food.creaPortionGrams) / 100).toFixed(1);
-              const fiberPerPortion = ((food.fiberPer100g * food.creaPortionGrams) / 100).toFixed(1);
-              const kcalPer100g = calculateFoodKcalPer100g(food);
-              const kcalPerPortion = Math.round((kcalPer100g * food.creaPortionGrams) / 100);
+              const {
+                carbs: carbsVal,
+                fiber: fiberVal,
+                kcalPer100g,
+                kcal: kcalPerPortion,
+              } = computePortionMacros(food, food.creaPortionGrams);
+              const carbsPerPortion = carbsVal.toFixed(1);
+              const fiberPerPortion = fiberVal.toFixed(1);
 
               return (
                 <article
@@ -1109,7 +1186,7 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                     <button
                       type="button"
                       onClick={() => handleSelectLocalFoodForInspection(food)}
-                      className="shrink-0 min-h-[34px] px-3 rounded-lg border border-[#D4DDD3] bg-[#FAFBF9] hover:bg-[#EAF3ED] hover:border-[#1E6B4B]/40 text-xs font-semibold text-[#1E6B4B] transition-colors"
+                      className="shrink-0 min-h-[44px] px-3.5 rounded-lg border border-[#D4DDD3] bg-[#FAFBF9] hover:bg-[#EAF3ED] hover:border-[#1E6B4B]/40 text-xs font-semibold text-[#1E6B4B] transition-colors whitespace-nowrap"
                     >
                       Calcola & aggiungi
                     </button>
@@ -1134,7 +1211,7 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
               <button
                 type="button"
                 onClick={() => setVisibleCreaCount((prev) => prev + 40)}
-                className="min-h-[40px] px-4 rounded-xl bg-[#1E6B4B] hover:bg-[#17553B] text-white text-xs font-semibold transition-colors"
+                className="min-h-[44px] px-4 rounded-xl bg-[#1E6B4B] hover:bg-[#17553B] text-white text-xs font-semibold transition-colors whitespace-nowrap"
               >
                 Mostra altri alimenti (+{Math.min(40, filteredCreaFoods.length - visibleCreaCount)})
               </button>

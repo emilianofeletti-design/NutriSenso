@@ -19,6 +19,7 @@ import {
   stemItalianToken,
 } from './foodSearch';
 import { getProfileCapabilities } from './profileCapabilities';
+import { round1, stripDiacriticsLower as normalizeText, toLocalDateKey } from './nutriUtils';
 import { matchExtendedNutritionTopic } from './nutritionKnowledgeBase';
 import { resolveContextualFollowUp } from './chatContextResolver';
 import { DEFAULT_WEEKLY_PLAN_PREFS, generateWeeklyMealPlan } from './weeklyPlanEngine';
@@ -79,17 +80,6 @@ function categoryToCreaGroup(category: CreaFoodItem['category']): string {
   }
 }
 
-function round1(value: number): number {
-  return Math.round(value * 10) / 10;
-}
-
-function normalizeText(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-}
-
 interface KeywordFoodRule {
   id: string;
   keywords: string[];
@@ -102,13 +92,14 @@ interface KeywordFoodRule {
   nova: 1 | 2 | 3 | 4;
   creaGroup: string;
   allergens: string[];
+  refGrams: number;
   specialNote?: string;
 }
 
 const FREE_TEXT_FOOD_RULES: KeywordFoodRule[] = [
   {
     id: 'pasta_integrale',
-    keywords: ['pasta integrale', 'spaghetti integrali', 'penne integrali', 'farro', 'orzo'],
+    keywords: ['pasta integrale', 'spaghetti integrali', 'penne integrali', 'fusilli integrali', 'farro', 'orzo'],
     carbs: 52,
     fiber: 6.2,
     sugars: 2.4,
@@ -118,10 +109,11 @@ const FREE_TEXT_FOOD_RULES: KeywordFoodRule[] = [
     nova: 1,
     creaGroup: 'cereali_integrali',
     allergens: ['glutine'],
+    refGrams: 80,
   },
   {
     id: 'pasta_bianca',
-    keywords: ['pasta', 'spaghetti', 'penne', 'fusilli', 'pastina', 'tagliatelle', 'lasagne', 'gnocchi'],
+    keywords: ['pasta', 'spaghetti', 'penne', 'fusilli', 'pastina', 'tagliatelle', 'lasagne', 'gnocchi', 'ravioli', 'tortellini'],
     carbs: 58,
     fiber: 2.4,
     sugars: 2.5,
@@ -131,11 +123,12 @@ const FREE_TEXT_FOOD_RULES: KeywordFoodRule[] = [
     nova: 1,
     creaGroup: 'amidi_raffinati',
     allergens: ['glutine'],
+    refGrams: 80,
     specialNote: 'Con la pasta di semola classica è molto utile iniziare il pasto con un contorno di verdure e cuocerla al dente.',
   },
   {
     id: 'riso_integrale',
-    keywords: ['riso integrale', 'riso venere', 'riso rosso', 'basmati'],
+    keywords: ['riso integrale', 'riso venere', 'riso rosso', 'basmati', 'riso basmati'],
     carbs: 56,
     fiber: 3.2,
     sugars: 0.8,
@@ -145,6 +138,7 @@ const FREE_TEXT_FOOD_RULES: KeywordFoodRule[] = [
     nova: 1,
     creaGroup: 'cereali_integrali',
     allergens: [],
+    refGrams: 80,
   },
   {
     id: 'riso_bianco',
@@ -158,6 +152,7 @@ const FREE_TEXT_FOOD_RULES: KeywordFoodRule[] = [
     nova: 1,
     creaGroup: 'amidi_raffinati',
     allergens: [],
+    refGrams: 80,
     specialNote: 'Riso bianco, polenta e semolino alzano più rapidamente la glicemia: abbinali sempre a verdure e proteine.',
   },
   {
@@ -172,6 +167,7 @@ const FREE_TEXT_FOOD_RULES: KeywordFoodRule[] = [
     nova: 1,
     creaGroup: 'amidi_raffinati',
     allergens: [],
+    refGrams: 200,
     specialNote: 'Attenzione utile: per la glicemia le patate non contano come verdura, ma sostituiscono il pane o la pasta.',
   },
   {
@@ -186,10 +182,11 @@ const FREE_TEXT_FOOD_RULES: KeywordFoodRule[] = [
     nova: 3,
     creaGroup: 'amidi_raffinati',
     allergens: ['glutine', 'latte', 'lattosio'],
+    refGrams: 250,
   },
   {
     id: 'pane_integrale',
-    keywords: ['pane integrale', 'fette integrali'],
+    keywords: ['pane integrale', 'fette integrali', 'pane di segale'],
     carbs: 23,
     fiber: 3.4,
     sugars: 1.2,
@@ -199,10 +196,11 @@ const FREE_TEXT_FOOD_RULES: KeywordFoodRule[] = [
     nova: 3,
     creaGroup: 'cereali_integrali',
     allergens: ['glutine'],
+    refGrams: 50,
   },
   {
     id: 'pane_bianco',
-    keywords: ['pane', 'panino', 'toast', 'fette biscottate', 'cracker', 'grissini'],
+    keywords: ['pane', 'panino', 'toast', 'fette biscottate', 'cracker', 'grissini', 'taralli'],
     carbs: 32,
     fiber: 1.6,
     sugars: 2.0,
@@ -212,10 +210,11 @@ const FREE_TEXT_FOOD_RULES: KeywordFoodRule[] = [
     nova: 3,
     creaGroup: 'amidi_raffinati',
     allergens: ['glutine'],
+    refGrams: 50,
   },
   {
     id: 'avena',
-    keywords: ['avena', 'porridge', 'grano saraceno', 'quinoa'],
+    keywords: ['avena', 'porridge', 'grano saraceno', 'quinoa', 'miglio'],
     carbs: 26,
     fiber: 4.2,
     sugars: 0.8,
@@ -225,6 +224,22 @@ const FREE_TEXT_FOOD_RULES: KeywordFoodRule[] = [
     nova: 1,
     creaGroup: 'cereali_integrali',
     allergens: [],
+    refGrams: 40,
+  },
+  {
+    id: 'lupini',
+    keywords: ['lupini', 'lupino'],
+    carbs: 7.1,
+    fiber: 4.8,
+    sugars: 0.5,
+    protein: 15.5,
+    fat: 2.9,
+    gi: 15,
+    nova: 1,
+    creaGroup: 'legumi',
+    allergens: ['lupini'],
+    refGrams: 100,
+    specialNote: 'I lupini sono ricchi di proteine e fibre a basso indice glicemico; se in salamoia, sciacquali bene sotto acqua corrente.',
   },
   {
     id: 'legumi',
@@ -238,24 +253,38 @@ const FREE_TEXT_FOOD_RULES: KeywordFoodRule[] = [
     nova: 1,
     creaGroup: 'legumi',
     allergens: [],
+    refGrams: 150,
   },
   {
     id: 'verdure',
     keywords: [
       'insalata',
       'verdure',
+      'verdura',
       'zucchine',
+      'zucchina',
       'broccoli',
+      'broccolo',
       'spinaci',
+      'bietole',
       'finocchi',
+      'finocchio',
       'pomodor',
       'rucola',
       'asparagi',
       'carote',
+      'carota',
       'melanzane',
+      'melanzana',
       'peperoni',
+      'peperone',
       'cavolfiore',
       'fagiolini',
+      'cetrioli',
+      'cetriolo',
+      'funghi',
+      'carciofi',
+      'radicchio',
       'minestrone',
       'minestra',
       'vellutata',
@@ -270,10 +299,11 @@ const FREE_TEXT_FOOD_RULES: KeywordFoodRule[] = [
     nova: 1,
     creaGroup: 'verdure',
     allergens: [],
+    refGrams: 200,
   },
   {
     id: 'frutta_alta',
-    keywords: ['uva', 'cachi', 'fichi', 'banana', 'mandarini'],
+    keywords: ['uva', 'cachi', 'caco', 'fichi', 'fico', 'banana', 'banane', 'mandarini', 'mandarino'],
     carbs: 24,
     fiber: 2.8,
     sugars: 21,
@@ -283,11 +313,12 @@ const FREE_TEXT_FOOD_RULES: KeywordFoodRule[] = [
     nova: 1,
     creaGroup: 'frutta',
     allergens: [],
+    refGrams: 150,
     specialNote: 'Frutta naturalmente più zuccherina: meglio gustarne una porzione piccola a fine pasto o con qualche mandorla/noce.',
   },
   {
     id: 'frutta_fresca',
-    keywords: ['mela', 'pera', 'arancia', 'mirtilli', 'frutti di bosco', 'fragole', 'kiwi', 'pesca', 'frutta'],
+    keywords: ['mela', 'mele', 'pera', 'pere', 'arancia', 'arance', 'mirtilli', 'frutti di bosco', 'fragole', 'fragola', 'kiwi', 'pesca', 'pesche', 'pesca noce', 'frutta'],
     carbs: 15,
     fiber: 3.4,
     sugars: 12.5,
@@ -297,10 +328,11 @@ const FREE_TEXT_FOOD_RULES: KeywordFoodRule[] = [
     nova: 1,
     creaGroup: 'frutta',
     allergens: [],
+    refGrams: 150,
   },
   {
     id: 'pesce',
-    keywords: ['pesce', 'salmone', 'tonno', 'sgombro', 'branzino', 'orata', 'merluzzo', 'alici', 'sardine', 'sogliola'],
+    keywords: ['pesce', 'salmone', 'tonno', 'sgombro', 'branzino', 'orata', 'merluzzo', 'nasello', 'alici', 'sardine', 'sogliola', 'trota'],
     carbs: 0.5,
     fiber: 0,
     sugars: 0,
@@ -310,37 +342,110 @@ const FREE_TEXT_FOOD_RULES: KeywordFoodRule[] = [
     nova: 1,
     creaGroup: 'pesce',
     allergens: ['pesce'],
+    refGrams: 150,
+  },
+  {
+    id: 'molluschi',
+    keywords: ['cozze', 'vongole', 'calamari', 'polpo', 'seppie', 'seppia', 'totani'],
+    carbs: 2.5,
+    fiber: 0,
+    sugars: 0,
+    protein: 21,
+    fat: 2.2,
+    gi: 0,
+    nova: 1,
+    creaGroup: 'pesce',
+    allergens: ['molluschi'],
+    refGrams: 150,
+  },
+  {
+    id: 'crostacei',
+    keywords: ['gamberi', 'gamberetti', 'scampi', 'mazzancolle', 'granchio'],
+    carbs: 1.0,
+    fiber: 0,
+    sugars: 0,
+    protein: 24,
+    fat: 1.5,
+    gi: 0,
+    nova: 1,
+    creaGroup: 'pesce',
+    allergens: ['crostacei'],
+    refGrams: 150,
   },
   {
     id: 'proteine_magre',
-    keywords: ['pollo', 'tacchino', 'uova', 'uovo', 'frittata', 'carne', 'vitello', 'tofu'],
-    carbs: 0.8,
+    keywords: ['pollo', 'tacchino', 'carne', 'vitello', 'manzo', 'coniglio'],
+    carbs: 0.5,
     fiber: 0,
-    sugars: 0.3,
-    protein: 22,
-    fat: 6,
+    sugars: 0.2,
+    protein: 25,
+    fat: 4.5,
     gi: 0,
     nova: 1,
     creaGroup: 'proteine',
     allergens: [],
+    refGrams: 120,
+  },
+  {
+    id: 'proteine_uova',
+    keywords: ['uova', 'uovo', 'frittata', 'omelette'],
+    carbs: 0.8,
+    fiber: 0,
+    sugars: 0.4,
+    protein: 13,
+    fat: 10,
+    gi: 0,
+    nova: 1,
+    creaGroup: 'proteine',
+    allergens: ['uova'],
+    refGrams: 100,
+  },
+  {
+    id: 'soia_proteine',
+    keywords: ['tofu', 'tempeh', 'edamame'],
+    carbs: 2.5,
+    fiber: 1.5,
+    sugars: 0.5,
+    protein: 14,
+    fat: 6,
+    gi: 15,
+    nova: 2,
+    creaGroup: 'proteine',
+    allergens: ['soia'],
+    refGrams: 100,
   },
   {
     id: 'affettati',
-    keywords: ['prosciutto', 'bresaola', 'salame', 'mortadella', 'speck', 'salumi'],
+    keywords: ['prosciutto', 'bresaola', 'salame', 'mortadella', 'speck', 'salumi', 'fesa di tacchino'],
     carbs: 0.5,
     fiber: 0,
     sugars: 0.3,
     protein: 18,
-    fat: 8,
+    fat: 6,
     gi: 0,
     nova: 3,
     creaGroup: 'proteine',
     allergens: [],
+    refGrams: 50,
     specialNote: 'Gli affettati contengono molto sale: le linee guida CREA consigliano di limitarli, soprattutto in caso di pressione alta.',
   },
   {
+    id: 'formaggi_stagionati',
+    keywords: ['parmigiano', 'grana', 'pecorino', 'caciocavallo', 'provolone'],
+    carbs: 0,
+    fiber: 0,
+    sugars: 0,
+    protein: 10,
+    fat: 8.5,
+    gi: 0,
+    nova: 3,
+    creaGroup: 'latticini',
+    allergens: ['latte'],
+    refGrams: 30,
+  },
+  {
     id: 'latticini',
-    keywords: ['yogurt', 'ricotta', 'latte', 'formaggio', 'mozzarella', 'parmigiano', 'stracchino', 'cappuccino'],
+    keywords: ['yogurt', 'ricotta', 'latte', 'formaggio', 'formaggi', 'mozzarella', 'stracchino', 'cappuccino', 'kefir', 'skyr', 'burrata'],
     carbs: 5,
     fiber: 0,
     sugars: 4.5,
@@ -350,6 +455,7 @@ const FREE_TEXT_FOOD_RULES: KeywordFoodRule[] = [
     nova: 1,
     creaGroup: 'latticini',
     allergens: ['latte', 'lattosio'],
+    refGrams: 125,
   },
   {
     id: 'olio_evo',
@@ -363,10 +469,11 @@ const FREE_TEXT_FOOD_RULES: KeywordFoodRule[] = [
     nova: 2,
     creaGroup: 'olio_evo',
     allergens: [],
+    refGrams: 10,
   },
   {
     id: 'frutta_secca',
-    keywords: ['noci', 'mandorle', 'nocciole', 'pistacchi', 'frutta secca'],
+    keywords: ['noci', 'noce', 'mandorle', 'mandorla', 'nocciole', 'nocciola', 'pistacchi', 'pistacchio', 'anacardi', 'frutta secca'],
     carbs: 2,
     fiber: 2.8,
     sugars: 1.0,
@@ -376,12 +483,15 @@ const FREE_TEXT_FOOD_RULES: KeywordFoodRule[] = [
     nova: 1,
     creaGroup: 'frutta_secca',
     allergens: ['frutta_a_guscio'],
+    refGrams: 30,
   },
   {
     id: 'dolci_ultraprocessati',
     keywords: [
       'merendina',
+      'merendine',
       'biscotti',
+      'biscotto',
       'cornetto',
       'brioche',
       'torta',
@@ -404,23 +514,75 @@ const FREE_TEXT_FOOD_RULES: KeywordFoodRule[] = [
     nova: 4,
     creaGroup: 'dolci_snack',
     allergens: ['glutine', 'latte', 'lattosio'],
+    refGrams: 60,
   },
 ];
 
-function getActiveAllergenIds(profile: UserProfile): Set<string> {
-  const active = new Set(profile.allergens);
-  if (profile.conditions.includes('celiachia')) {
+function matchesFoodRuleKeyword(targetText: string, kw: string): boolean {
+  const normKw = normalizeText(kw);
+  if (normKw === 'pomodor') {
+    return /(?:^|[^a-z0-9])pomodor/.test(targetText);
+  }
+  return hasWordMatch(targetText, normKw);
+}
+
+function extractRuleGrams(
+  normDescription: string,
+  matchedKeywords: string[],
+  refGrams: number,
+): number {
+  const clauses = normDescription
+    .split(/[,;\n+]+|\s+(?:e|ed|con)\s+/)
+    .map((c) => c.trim())
+    .filter(Boolean);
+
+  for (const kw of matchedKeywords) {
+    const normKw = normalizeText(kw).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // Direct adjacency: "bresaola 60g", "60g di bresaola", "parmigiano 20g"
+    const afterMatch = normDescription.match(
+      new RegExp(`\\b${normKw}\\w*\\s+(?:da\\s+)?(\\d{1,4})\\s*(?:g|gr|grammi|ml)\\b`),
+    );
+    if (afterMatch) {
+      const val = Number(afterMatch[1]);
+      if (Number.isFinite(val) && val >= 5 && val <= 1500) return val;
+    }
+    const beforeMatch = normDescription.match(
+      new RegExp(`\\b(\\d{1,4})\\s*(?:g|gr|grammi|ml)\\s+(?:di\\s+)?${normKw}\\w*\\b`),
+    );
+    if (beforeMatch) {
+      const val = Number(beforeMatch[1]);
+      if (Number.isFinite(val) && val >= 5 && val <= 1500) return val;
+    }
+
+    // Fallback to gram value within the exact same clause if single-gram clause
+    for (const clause of clauses) {
+      if (matchesFoodRuleKeyword(clause, kw)) {
+        const clauseGrams = clause.match(/\b(\d{1,4})\s*(?:g|gr|grammi|ml)\b/);
+        if (clauseGrams) {
+          const val = Number(clauseGrams[1]);
+          if (Number.isFinite(val) && val >= 5 && val <= 1500) return val;
+        }
+      }
+    }
+  }
+  return refGrams;
+}
+
+function getActiveAllergenIds(profile?: Partial<UserProfile> | null): Set<string> {
+  const active = new Set(profile?.allergens ?? []);
+  if ((profile?.conditions ?? []).includes('celiachia')) {
     active.add('glutine');
   }
   return active;
 }
 
-function hasDiabetesCondition(profile: UserProfile): boolean {
+function hasDiabetesCondition(profile?: Partial<UserProfile> | null): boolean {
+  const conditions = profile?.conditions ?? [];
   return (
-    profile.conditions.includes('diabete_t1') ||
-    profile.conditions.includes('diabete_t2') ||
-    profile.conditions.includes('diabete_gestazionale') ||
-    profile.conditions.includes('insulino_resistenza')
+    conditions.includes('diabete_t1') ||
+    conditions.includes('diabete_t2') ||
+    conditions.includes('diabete_gestazionale') ||
+    conditions.includes('insulino_resistenza')
   );
 }
 
@@ -458,13 +620,19 @@ function detectAllergensFromIdsAndText(
  * and/or Italian meal description. Zero external API or LLM calls.
  */
 export function evaluateDeterministicMeal(params: {
-  selectedItems: SelectedMealFood[];
-  description: string;
-  mealType: MealType;
+  selectedItems?: SelectedMealFood[];
+  description?: string;
+  mealType?: MealType;
   manualCarbs?: number | null;
   profile: UserProfile;
 }): DeterministicMealEvaluation {
-  const { selectedItems, description, mealType, manualCarbs, profile } = params;
+  const {
+    selectedItems = [],
+    description = '',
+    mealType = 'pranzo',
+    manualCarbs,
+    profile,
+  } = params;
 
   let carbs = 0;
   let fiber = 0;
@@ -505,10 +673,31 @@ export function evaluateDeterministicMeal(params: {
     }
   } else if (description.trim().length > 0) {
     const normDesc = normalizeText(description);
-    const normDescForDairy = normDesc.replace(
-      /\blatte\s+(?:di|d['’])\s*(?:soia|avena|riso|mandorl[ae]|cocco|nocciol[ae])\b/g,
-      'bevanda vegetale',
-    );
+    const normDescForDairy = normDesc
+      .replace(
+        /\bsenza\s+(?:lattosio|latte|panna|burro|formaggio|mozzarella|parmigiano|ricotta|yogurt)\b/g,
+        'senza latticini',
+      )
+      .replace(
+        /\b(?:latte|bevanda)\s+(?:di|d['’])\s*(?:soia|avena|riso|mandorl[ae]|cocco|nocciol[ae]|canapa|piselli|miglio|quinoa|farro|anacardi|pistacchio|kamut)\b/g,
+        'bevanda vegetale',
+      )
+      .replace(
+        /\byogurt\s+(?:di|d['’])\s*(?:soia|avena|cocco|mandorl[ae]|riso)\b/g,
+        'yogurt vegetale',
+      )
+      .replace(
+        /\bpanna\s+(?:vegetale|di\s+soia|di\s+riso|di\s+avena|di\s+cocco)\b/g,
+        'crema vegetale',
+      )
+      .replace(
+        /\bburro\s+(?:di|d['’])\s*(?:arachidi|mandorle|nocciole|anacardi|pistacchi|sesamo)\b/g,
+        'crema oleosa',
+      );
+    const normDescForNuts = normDesc
+      .replace(/\bpesc[ae]\s+noc[ei]\b/g, 'pesca')
+      .replace(/\bnoce\s+moscata\b/g, 'spezia')
+      .replace(/\bsenza\s+(?:noci|mandorle|nocciole|pistacchi|frutta\s+a\s+guscio)\b/g, 'senza semini');
     const matchedIds = new Set<string>();
 
     // First check if the entire description is a single exact multi-word dish in OFFLINE_CREA_FOODS
@@ -542,13 +731,23 @@ export function evaluateDeterministicMeal(params: {
       matchedIds.add(`catalog:${exactCatalogDish.id}`);
     } else {
       for (const rule of FREE_TEXT_FOOD_RULES) {
-        const targetText = rule.id === 'latticini' ? normDescForDairy : normDesc;
-        const matchedKeywords = rule.keywords.filter((kw) => targetText.includes(normalizeText(kw)));
+        const targetText =
+          rule.id === 'latticini' || rule.id === 'formaggi_stagionati'
+            ? normDescForDairy
+            : rule.id === 'frutta_secca'
+              ? normDescForNuts
+              : normDesc;
+        const matchedKeywords = rule.keywords.filter((kw) =>
+          matchesFoodRuleKeyword(targetText, kw),
+        );
         if (matchedKeywords.length > 0) {
           // Avoid double-counting refined vs whole grain variants
           if (rule.id === 'pasta_bianca' && matchedIds.has('pasta_integrale')) continue;
           if (rule.id === 'riso_bianco' && matchedIds.has('riso_integrale')) continue;
           if (rule.id === 'pane_bianco' && matchedIds.has('pane_integrale')) continue;
+          if (rule.id === 'legumi' && matchedIds.has('lupini') && matchedKeywords.every((kw) => kw === 'legumi')) {
+            continue;
+          }
           // Allow combining specific fruits (e.g. "uva e mela"), only skip generic "frutta"
           if (
             rule.id === 'frutta_fresca' &&
@@ -560,26 +759,25 @@ export function evaluateDeterministicMeal(params: {
           if (matchedIds.has(rule.id)) continue;
           matchedIds.add(rule.id);
 
-          carbs += rule.carbs;
-          fiber += rule.fiber;
-          sugars += rule.sugars;
-          protein += rule.protein;
-          fat += rule.fat;
-          weightedGiNumerator += rule.carbs * rule.gi;
+          const ruleGrams = extractRuleGrams(targetText, matchedKeywords, rule.refGrams);
+          const scale = ruleGrams / rule.refGrams;
+          const scaledCarbs = rule.carbs * scale;
+          carbs += scaledCarbs;
+          fiber += rule.fiber * scale;
+          sugars += rule.sugars * scale;
+          protein += rule.protein * scale;
+          fat += rule.fat * scale;
+          weightedGiNumerator += scaledCarbs * rule.gi;
           maxNova = Math.max(maxNova, rule.nova);
           creaGroupsSet.add(rule.creaGroup);
           if (rule.specialNote) specialNotes.push(rule.specialNote);
-          const onlyLactoseFreeAgedCheese =
-            rule.id === 'latticini' &&
-            matchedKeywords.every((kw) => kw === 'parmigiano' || kw === 'grana');
           for (const a of rule.allergens) {
-            if (onlyLactoseFreeAgedCheese && a === 'lattosio') continue;
             detectedAllergenIds.add(a);
           }
         }
       }
 
-      // Resolve any unmatched clauses (or full phrase when rules missed) against all 1,162 foods
+      // Resolve any unmatched clauses (or full phrase when rules missed) against all 1,182 foods
       const rawClauses = description
         .split(/[,;\n+]+|\s+(?:e|ed|con)\s+/i)
         .map((c) => c.trim())
@@ -590,7 +788,7 @@ export function evaluateDeterministicMeal(params: {
       for (const rawClause of clausesToCheck) {
         const normClause = normalizeText(rawClause);
         const clauseHitsBucketRule = FREE_TEXT_FOOD_RULES.some((rule) =>
-          rule.keywords.some((kw) => normClause.includes(normalizeText(kw))),
+          rule.keywords.some((kw) => matchesFoodRuleKeyword(normClause, kw)),
         );
         if (clauseHitsBucketRule) continue;
 
@@ -771,10 +969,10 @@ function formatFoodLine(food: CreaFoodItem): string {
 }
 
 function extractClauseGrams(clause: string, defaultGrams: number): number {
-  const m = clause.match(/\b(\d{1,3})\s*(?:g|gr|grammi|ml)\b/i);
+  const m = clause.match(/\b(\d{1,4})\s*(?:g|gr|grammi|ml)\b/i);
   if (!m) return defaultGrams;
   const parsed = Number(m[1]);
-  return Number.isFinite(parsed) && parsed >= 5 && parsed <= 800 ? parsed : defaultGrams;
+  return Number.isFinite(parsed) && parsed >= 5 && parsed <= 1500 ? parsed : defaultGrams;
 }
 
 const CHAT_QUERY_FILLER_STOPWORDS = new Set([
@@ -939,7 +1137,7 @@ function findHighConfidenceCatalogFoods(cleanQuery: string, limit = 3): CreaFood
   // Retry stripping generic cooking/color/state modifiers ONLY when direct multi-token match found nothing
   const strippedModifiers = norm
     .replace(
-      /\b(?:al\s+vapore|al\s+forno|alla\s+piastra|alla\s+griglia|in\s+padella|fresco|fresca|freschi|fresche|crudo|cruda|crudi|crude|naturale|bollito|bollita|bolliti|bollite|lesso|lessa|lessi|lesse|lessato|lessata|grigliato|grigliata|cotto|cotta|cotti|cotte|perlato|perlata|decorticato|decorticata|vapore|nero|nera|neri|nere|rosso|rossa|rossi|rosse|bianco|bianca|bianchi|bianche)\b/g,
+      /\b(?:al\s+vapore|al\s+forno|alla\s+piastra|alla\s+griglia|alla\s+brace|alla\s+marinara|ai\s+ferri|al\s+cartoccio|in\s+padella|in\s+umido|in\s+salamoia|al\s+naturale|sott\s+olio|sott\s+aceto|in\s+scatola|in\s+barattolo|ben\s+sciacquat[ei]|con\s+buccia|senza\s+pelle|sgusciat[ei]|surgelat[ei]|fresco|fresca|freschi|fresche|crudo|cruda|crudi|crude|naturale|bollito|bollita|bolliti|bollite|lesso|lessa|lessi|lesse|lessato|lessata|grigliato|grigliata|cotto|cotta|cotti|cotte|perlato|perlata|decorticato|decorticata|vapore|nero|nera|neri|nere|rosso|rossa|rossi|rosse|bianco|bianca|bianchi|bianche)\b/g,
       ' ',
     )
     .replace(/\s{2,}/g, ' ')
@@ -1105,6 +1303,13 @@ const GENERIC_COACHING_STAPLE_TERMS = new Set([
   'galletta',
   'salumi',
   'affettati',
+]);
+
+const GENERIC_COACHING_PHRASES = new Set([
+  'pesce azzurro',
+  'proteine vegetali',
+  'frutti di bosco',
+  'colazione salata',
 ]);
 
 function hasWordMatch(normalizedQuery: string, term: string): boolean {
@@ -1516,7 +1721,15 @@ export function generateDeterministicGuidance(params: {
     q.includes('piano settimanale') ||
     q.includes('piano alimentare') ||
     q.includes('menu settimanale') ||
-    q.includes('rotazione');
+    q.includes('rotazione') ||
+    q.includes('idrata') ||
+    (q.includes('acqua') &&
+      (q.includes('bere') ||
+        q.includes('quanta') ||
+        q.includes('litro') ||
+        q.includes('litri') ||
+        q.includes('bicchier') ||
+        q.includes('al giorno')));
 
   const cleanFoodQuery = extractCleanFoodQuery(q);
   const explicitNutritionFactsQuery =
@@ -1572,6 +1785,13 @@ export function generateDeterministicGuidance(params: {
     q.includes('integrator') ||
     q.includes('magnesio') ||
     q.includes('omega') ||
+    q.includes('potassio') ||
+    q.includes('chetogenic') ||
+    hasWordMatch(q, 'keto') ||
+    q.includes('tramezzin') ||
+    (q.includes('panino') && q.includes('bar')) ||
+    q.includes('proteine vegetali') ||
+    q.includes('pesce azzurro') ||
     q.includes('reflusso') ||
     q.includes('acidita') ||
     q.includes('gastrit') ||
@@ -1640,7 +1860,8 @@ export function generateDeterministicGuidance(params: {
   if (highConfCatalogHits.length > 0) {
     const cleanTokens = cleanFoodQuery.split(/\s+/).filter((t) => t.length >= 3);
     const isSingleGenericCoachingStaple =
-      cleanTokens.length === 1 && GENERIC_COACHING_STAPLE_TERMS.has(cleanTokens[0]);
+      (cleanTokens.length === 1 && GENERIC_COACHING_STAPLE_TERMS.has(cleanTokens[0])) ||
+      GENERIC_COACHING_PHRASES.has(cleanFoodQuery);
     // For bare/generic single staples covered by dedicated essays (e.g. "pizza", "uova", "kefir"),
     // prefer the rich coaching essay unless the user explicitly asked nutrition facts.
     if (!isSingleGenericCoachingStaple || explicitNutritionFactsQuery) {
@@ -2290,9 +2511,9 @@ export function generateDeterministicGuidance(params: {
   ) {
     if (energyProfile?.enabled) {
       const est = calculateEnergyEstimate(energyProfile);
-      const todayStr = new Date().toDateString();
+      const todayStr = toLocalDateKey(new Date());
       const todayKcal = recentMeals
-        .filter((m) => new Date(m.eatenAt).toDateString() === todayStr)
+        .filter((m) => toLocalDateKey(new Date(m.eatenAt)) === todayStr)
         .reduce((s, m) => s + resolveMealKcal(m, mealNutritionMap), 0);
       const remaining = Math.max(0, est.targetKcalMid - todayKcal);
 
@@ -2347,9 +2568,9 @@ export function generateDeterministicGuidance(params: {
       q.includes('oggi'));
 
   if (asksOperationalTodayMeal) {
-    const todayStr = new Date().toDateString();
+    const todayStr = toLocalDateKey(new Date());
     const todayMeals = recentMeals.filter(
-      (m) => new Date(m.eatenAt).toDateString() === todayStr,
+      (m) => toLocalDateKey(new Date(m.eatenAt)) === todayStr,
     );
     const todayKcal = todayMeals.reduce((s, m) => s + resolveMealKcal(m, mealNutritionMap), 0);
     const todayCarbs = round1(todayMeals.reduce((s, m) => s + m.carbsGrams, 0));
@@ -2432,9 +2653,9 @@ export function generateDeterministicGuidance(params: {
     q.includes('come sto andando') ||
     q.includes('bilancio')
   ) {
-    const todayStr = new Date().toDateString();
+    const todayStr = toLocalDateKey(new Date());
     const todayMeals = recentMeals.filter(
-      (m) => new Date(m.eatenAt).toDateString() === todayStr,
+      (m) => toLocalDateKey(new Date(m.eatenAt)) === todayStr,
     );
     const carbsToday = round1(todayMeals.reduce((s, m) => s + m.carbsGrams, 0));
     const fiberToday = round1(todayMeals.reduce((s, m) => s + m.fiberGrams, 0));

@@ -93,7 +93,35 @@ export function matchExtendedNutritionTopic(ctx: KnowledgeContext): KnowledgeMat
     return extraMatch;
   }
 
-  // 3. Supplements: Vitamin D, B12, Omega-3, Magnesium (BEFORE cooking "vitamin" & before drug dosing!)
+  // 3. Supplements & Omega-3: distinguish whole-food Omega-3 questions from supplement pill timing
+  const isOmegaFoodQuestion =
+    (q.includes('omega 3') || q.includes('omega-3') || hasWord(q, 'omega')) &&
+    (q.includes('dove') ||
+      q.includes('alimenti') ||
+      q.includes('cibi') ||
+      q.includes('mangiare') ||
+      q.includes('fonti') ||
+      q.includes('trova'));
+  if (isOmegaFoodQuestion) {
+    const fishPart = hasFishAllergy
+      ? '• Fonti vegetali di Omega-3 (ALA, adatte al tuo profilo senza pesce): noci' +
+        (hasNutAllergy ? ' (evita noci per allergia)' : '') +
+        ', semi di lino macinati al momento, semi di chia, olio di semi di lino a crudo ed edamame/soia.'
+      : '• Migliori fonti marine (EPA e DHA, CREA 2–3 volte/sett.): piccolo pesce azzurro (sgombro, alici, sardine), salmone fresco/surgelato, trota e aringa.';
+    const plantPart = hasNutAllergy
+      ? '• Fonti vegetali complementari: 1 cucchiaino di semi di lino macinati o semi di chia nello yogurt/insalata.'
+      : '• Fonti vegetali complementari (ALA): 4–5 noci al giorno, 1 cucchiaino di semi di lino macinati o semi di chia nello yogurt o sulle verdure.';
+    return {
+      reply: [
+        'Gli Omega-3 sono acidi grassi essenziali preziosi per cuore, trigliceridi, cervello e vasi sanguigni:',
+        fishPart,
+        plantPart,
+        '• Consiglio di cottura: cuoci il pesce a vapore, al cartoccio o al forno moderato (evitando fritture) per proteggere questi grassi delicati.',
+      ].join('\n'),
+      allergenAlert: '',
+    };
+  }
+
   if (
     q.includes('integrator') ||
     q.includes('vitamina d') ||
@@ -788,6 +816,49 @@ export function matchExtendedNutritionTopic(ctx: KnowledgeContext): KnowledgeMat
           (hasHypertension ? ' (fondamentale per la pressione: i pistacchi/arachidi salati contengono molto sodio!).' : '.'),
         '• Perché funzionano così bene come spuntino: hanno pochissimi carboidrati, molti grassi buoni (omega-3 nelle noci!), fibre e magnesio, e abbinati a un frutto fresco rendono la glicemia molto più stabile.',
       ].join('\n'),
+      allergenAlert: '',
+    };
+  }
+
+  // 39. Ketogenic / Extreme Low-Carb Diet Balance
+  if (q.includes('chetogenic') || hasWord(q, 'keto') || q.includes('chetosi') || q.includes('togliere i carboidrati')) {
+    return {
+      reply: [
+        'Sulla dieta chetogenica (eliminazione quasi totale dei carboidrati), le società scientifiche italiane (CREA, SINU, SID/AMD) invitano a prudenza:',
+        '• Pro: nel breve periodo può far calare peso e glicemia rapidamente, soprattutto per la riduzione calorica e dei carboidrati raffinati.',
+        '• Contro e limiti: è difficile da mantenere nel tempo, riduce spesso fibre protettive (cereali integrali, legumi, frutta) utili al microbiota e può aumentare grassi saturi e colesterolo LDL se basata su carni grasse e formaggi.',
+        hasDiabetes
+          ? '• Sicurezza importante per il diabete: con insulina o alcuni farmaci orali (specie inibitori SGLT2) diete molto povere di carboidrati possono aumentare il rischio di ipoglicemia o chetoacidosi — NON iniziarla mai senza guida del diabetologo.'
+          : '• Alternativa sostenibile: una Dieta Mediterranea moderata nei carboidrati integrali, ricca di verdure, legumi e olio EVO raggiunge ottimi risultati metabolici restando sicura e piacevole tutto l’anno.',
+      ].join('\n'),
+      allergenAlert: '',
+    };
+  }
+
+  // 40. Potassium-Rich Foods & DASH Pressure Balance
+  if (q.includes('potassio')) {
+    return {
+      reply: [
+        'Il potassio è un minerale alleato della pressione arteriosa (modello DASH / ESH-SIIA) perché aiuta a controbilanciare l’effetto del sodio:',
+        '• Dove trovarlo ogni giorno (CREA): verdure a foglia verde (spinaci, bietole, rucola), broccoli, finocchi, zucchine, pomodori, legumi (ceci, lenticchie, fagioli), patate con buccia, avocado, kiwi, banane e pesce azzurro.',
+        '• Cottura intelligente: per evitare che il potassio si perda nell’acqua di bollitura, cuoci le verdure al vapore, in padella o mangiale crude.',
+        '\nNota di sicurezza clinica: se soffri di insufficienza renale o assumi farmaci che trattengono il potassio (es. alcuni antipertensivi risparmiatori di potassio), chiedi sempre al medico la quantità sicura per te.',
+      ].join('\n'),
+      allergenAlert: '',
+    };
+  }
+
+  // 41. Bar / Quick Italian Lunch (Tramezzino vs Panino)
+  if (q.includes('tramezzin') || (q.includes('panino') && q.includes('bar')) || q.includes('pausa pranzo al bar')) {
+    return {
+      reply: [
+        'Tra tramezzino e panino al bar per una pausa pranzo veloce c’è una grande differenza nutrizionale:',
+        '• Tramezzino classico: usa pane in cassetta molto raffinato (spesso con zuccheri, oli/strutto e additivi) ed è farcito con abbondante maionese, tonno sott’olio o salumi — sazia poco e ha un impatto alto su glicemia, grassi saturi e sale.',
+        '• Scelta migliore al bar: un panino integrale o ai cereali (o una focaccia semplice piccola) farcito con bresaola/tacchino al naturale o tonno/uovo/mozzarella leggera + abbondante verdura (pomodori, rucola, verdure grigliate) chiedendo zero o pochissima maionese.',
+        hasCeliac ? '• Per la celiachia: chiedi insalatona + secondo semplice oppure opzioni certificate senza glutine confezionate.' : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
       allergenAlert: '',
     };
   }

@@ -5,6 +5,7 @@ import { CATALOG_D_OLI_DOLCI_BEVANDE } from './italianFoodsCatalogD';
 import { CATALOG_E_PIATTI_EXTRA } from './italianFoodsCatalogE';
 import { DISH_AND_EXTRA_ITALIAN_FOODS } from './italianFoodsDishes';
 import { EXTENDED_ITALIAN_FOODS } from './italianFoodsExtended';
+import { stripDiacriticsLower as normalizeAllergenText } from '../services/nutriUtils';
 import type { CreaFoodItem, OpenFoodFactsProduct } from '../types/nutrition';
 
 export interface OptionItem {
@@ -102,13 +103,6 @@ export const ALLERGEN_CATALOG: Array<{ id: string; label: string; keywords: stri
   { id: 'solfiti', label: 'Anidride solforosa e solfiti', keywords: ['sulphites', 'sulfites', 'solfiti', 'anidride solforosa'] },
 ];
 
-function normalizeAllergenText(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-}
-
 /**
  * Word-boundary & negation-aware allergen matcher shared by Meal Evaluator and Barcode Scanner.
  * Respects explicit "senza glutine" / "senza lattosio" and plant-based milks ("latte di soia/avena/mandorla").
@@ -121,14 +115,81 @@ export function matchesAllergenKeywordsInText(
   if (!rawText) return false;
   let norm = normalizeAllergenText(rawText);
 
-  if (allergenId === 'glutine' && /\b(senza\s+glutine|gluten[\s-]*free|privo\s+di\s+glutine)\b/.test(norm)) {
-    return false;
+  if (allergenId === 'glutine') {
+    if (/\b(senza\s+glutine|gluten[\s-]*free|privo\s+di\s+glutine)\b/.test(norm)) {
+      return false;
+    }
+    norm = norm.replace(
+      /\b(?:pasta|spaghetti|penne|fusilli|tagliatelle|pane|cracker|crackers|pizza|biscotti|farina)\s+(?:100%\s+)?(?:di|con|al|alla|ai)?\s*(?:farina\s+di\s+)?(?:legumi|lenticchie(?:\s+rosse)?|ceci|piselli|riso(?:\s+integrale)?|mais|quinoa|grano\s+saraceno|castagne|mandorle|lupini|soia|teff|sorgo|patate)\b/g,
+      'neutro',
+    );
   }
   if (allergenId === 'lattosio' && /\b(senza\s+lattosio|lactose[\s-]*free|delattosat[oaie]|privo\s+di\s+lattosio)\b/.test(norm)) {
     return false;
   }
   if (allergenId === 'latte' || allergenId === 'lattosio') {
-    norm = norm.replace(/\blatte\s+(?:di|d['’])\s*(?:soia|avena|riso|mandorl[ae]|cocco|nocciol[ae])\b/g, 'bevanda vegetale');
+    const dairyToken = '(?:panna|burro|latte|formaggio|latticini|mozzarella|parmigiano|grana|pecorino|ricotta|yogurt|mascarpone|stracchino)';
+    norm = norm
+      .replace(
+        new RegExp(`\\b(?:senza|privo\\s+di|no)\\s+${dairyToken}(?:\\s*(?:,|\\be\\b|\\bed\\b|\\bo\\b)\\s*${dairyToken})*\\b`, 'g'),
+        'neutro',
+      )
+      .replace(
+        /\b(?:latte|bevanda)\s+(?:di|d['’])\s*(?:soia|avena|riso|mandorl[ae]|cocco|nocciol[ae]|canapa|piselli|miglio|quinoa|farro|anacardi|pistacchi[o]?|kamut)\b/g,
+        'bevandavegetale',
+      )
+      .replace(
+        /\byogurt\s+(?:di|d['’]|al)\s*(?:soia|avena|cocco|mandorl[ae]|riso)\b/g,
+        'yogurtvegetale',
+      )
+      .replace(
+        /\bpanna\s+(?:vegetale|di\s+soia|di\s+avena|di\s+riso|di\s+cocco)\b/g,
+        'pannavegetale',
+      )
+      .replace(
+        /\bburro\s+(?:di|d['’])\s*(?:arachid[ei]|mandorl[ae]|nocciol[ae]|sesamo|cacao|soia|anacardi|pistacchi[o]?|karite)\b/g,
+        'cremavegetale',
+      );
+  }
+  if (allergenId === 'frutta_a_guscio') {
+    const nutToken = '(?:frutta\\s+a\\s+guscio|noci|noce|mandorl[ae]|nocciol[ae]|pistacch[io]|pinoli|anacardi|pesto)';
+    norm = norm
+      .replace(/\bpesc[ae]\s+noc[ei]\b/g, 'nettarina')
+      .replace(/\bnoce\s+moscata\b/g, 'spezia')
+      .replace(new RegExp(`\\b(?:senza|privo\\s+di|no)\\s+${nutToken}(?:\\s*(?:,|\\be\\b|\\bed\\b|\\bo\\b)\\s*${nutToken})*\\b`, 'g'), 'neutro');
+  }
+  if (allergenId === 'uova') {
+    norm = norm.replace(/\b(?:senza|privo\s+di|no)\s+(?:uova|uovo|maionese)(?:\s*(?:,|\be\b|\bed\b|\bo\b)\s*(?:uova|uovo|maionese))*\b/g, 'neutro');
+  }
+  if (allergenId === 'soia') {
+    norm = norm.replace(/\b(?:senza|privo\s+di|no)\s+(?:soia|tofu|edamame)\b/g, 'neutro');
+  }
+  if (allergenId === 'pesce') {
+    norm = norm.replace(/\b(?:senza|privo\s+di|no)\s+pesce\b/g, 'neutro');
+  }
+  if (allergenId === 'arachidi') {
+    norm = norm.replace(/\b(?:senza|privo\s+di|no)\s+arachid[ei]\b/g, 'neutro');
+  }
+  if (allergenId === 'sesamo') {
+    norm = norm.replace(/\b(?:senza|privo\s+di|no)\s+(?:sesamo|tahina)\b/g, 'neutro');
+  }
+  if (allergenId === 'sedano') {
+    norm = norm.replace(/\b(?:senza|privo\s+di|no)\s+sedano\b/g, 'neutro');
+  }
+  if (allergenId === 'senape') {
+    norm = norm.replace(/\b(?:senza|privo\s+di|no)\s+senape\b/g, 'neutro');
+  }
+  if (allergenId === 'crostacei') {
+    norm = norm.replace(/\b(?:senza|privo\s+di|no)\s+crostacei\b/g, 'neutro');
+  }
+  if (allergenId === 'molluschi') {
+    norm = norm.replace(/\b(?:senza|privo\s+di|no)\s+molluschi\b/g, 'neutro');
+  }
+  if (allergenId === 'lupini') {
+    norm = norm.replace(/\b(?:senza|privo\s+di|no)\s+lupini\b/g, 'neutro');
+  }
+  if (allergenId === 'solfiti') {
+    norm = norm.replace(/\b(?:senza|privo\s+di|no)\s+solfiti\b/g, 'neutro');
   }
 
   return keywords.some((kw) => {
@@ -259,6 +320,7 @@ export const OFFLINE_CREA_FOODS: CreaFoodItem[] = [
     glycemicIndex: 52,
     novaGroup: 3,
     allergens: ['glutine'],
+    saltPer100g: 1.1,
     frequencyCrea: '1-2 porzioni al giorno secondo fabbisogno',
     mindfulTip: 'La fermentazione con lievito madre riduce leggermente la risposta glicemica rispetto al pane industriale.',
   },

@@ -15,6 +15,8 @@ function readOffCache(): Record<string, OpenFoodFactsProduct> {
 function writeOffCache(barcode: string, product: OpenFoodFactsProduct) {
   try {
     const current = readOffCache();
+    // Refresh insertion order for true LRU eviction
+    delete current[barcode];
     current[barcode] = product;
     const keys = Object.keys(current);
     if (keys.length > 80) {
@@ -26,7 +28,7 @@ function writeOffCache(barcode: string, product: OpenFoodFactsProduct) {
   }
 }
 
-function normalizeDirectOffProduct(
+export function normalizeDirectOffProduct(
   raw: Record<string, unknown>,
   fallbackBarcode: string,
 ): OpenFoodFactsProduct {
@@ -48,6 +50,20 @@ function normalizeDirectOffProduct(
   const nutriScoreRaw =
     typeof raw.nutriscore_grade === 'string' ? raw.nutriscore_grade.toUpperCase() : '';
 
+  const carbsPer100g = Math.min(100, num('carbohydrates_100g'));
+  const sugarsPer100g = Math.min(100, num('sugars_100g'));
+  const fiberPer100g = Math.min(100, num('fiber_100g'));
+  const proteinPer100g = Math.min(100, num('proteins_100g'));
+  const fatPer100g = Math.min(100, num('fat_100g'));
+  const saturatedFatPer100g = Math.min(100, num('saturated-fat_100g'));
+  const saltPer100g = Math.min(100, num('salt_100g'));
+
+  const directKcal = num('energy-kcal_100g') || num('energy-kcal_value');
+  const kj = num('energy-kj_100g') || num('energy_100g');
+  const derivedFromKj = kj > 0 ? Math.round(kj / 4.184) : 0;
+  const derivedFromMacros = Math.round(carbsPer100g * 4 + proteinPer100g * 4 + fatPer100g * 9);
+  const kcalPer100g = Math.round(directKcal || derivedFromKj || derivedFromMacros);
+
   return {
     barcode: String(raw.code || fallbackBarcode),
     name: String(raw.product_name_it || raw.product_name || raw.generic_name_it || 'Prodotto').slice(
@@ -61,14 +77,14 @@ function normalizeDirectOffProduct(
     ingredientsText: String(raw.ingredients_text_it || raw.ingredients_text || '').slice(0, 1200),
     novaGroup: Number.isFinite(novaRaw) && novaRaw >= 1 && novaRaw <= 4 ? novaRaw : 0,
     nutriScore: ['A', 'B', 'C', 'D', 'E'].includes(nutriScoreRaw) ? nutriScoreRaw : '',
-    carbsPer100g: Math.min(100, num('carbohydrates_100g')),
-    sugarsPer100g: Math.min(100, num('sugars_100g')),
-    fiberPer100g: Math.min(100, num('fiber_100g')),
-    proteinPer100g: Math.min(100, num('proteins_100g')),
-    fatPer100g: Math.min(100, num('fat_100g')),
-    saturatedFatPer100g: Math.min(100, num('saturated-fat_100g')),
-    saltPer100g: Math.min(100, num('salt_100g')),
-    kcalPer100g: Math.round(num('energy-kcal_100g')),
+    carbsPer100g,
+    sugarsPer100g,
+    fiberPer100g,
+    proteinPer100g,
+    fatPer100g,
+    saturatedFatPer100g,
+    saltPer100g,
+    kcalPer100g,
     allergens: Array.from(new Set(rawAllergens.map(cleanTag).filter(Boolean))),
     traces: Array.from(new Set(rawTraces.map(cleanTag).filter(Boolean))),
     categories: String(raw.categories || '').slice(0, 240),
@@ -135,19 +151,25 @@ export async function searchOpenFoodFacts(query: string): Promise<OpenFoodFactsP
   const fields =
     'code,product_name,product_name_it,generic_name_it,brands,quantity,serving_size,image_front_small_url,ingredients_text_it,ingredients_text,nova_group,nutriscore_grade,nutriments,allergens_tags,traces_tags,categories';
   const directUrl = `https://it.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(trimmed)}&search_simple=1&action=process&json=1&page_size=10&fields=${encodeURIComponent(fields)}`;
-  const directRes = await fetch(directUrl, {
-    headers: { Accept: 'application/json' },
-    signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(8000) : undefined,
-  });
-  if (!directRes.ok) {
-    throw new Error('Ricerca Open Food Facts non disponibile.');
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
+  try {
+    const directRes = await fetch(directUrl, {
+      headers: { Accept: 'application/json' },
+      signal: controller?.signal,
+    });
+    if (!directRes.ok) {
+      throw new Error('Ricerca Open Food Facts non disponibile.');
+    }
+    const payload = (await directRes.json()) as { products?: Array<Record<string, unknown>> };
+    const products = (payload.products || [])
+      .filter((p) => Boolean(p.product_name_it || p.product_name))
+      .map((p) => normalizeDirectOffProduct(p, String(p.code || '')));
+    for (const p of products) {
+      if (p.barcode) writeOffCache(p.barcode, p);
+    }
+    return products;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
-  const payload = (await directRes.json()) as { products?: Array<Record<string, unknown>> };
-  const products = (payload.products || [])
-    .filter((p) => Boolean(p.product_name_it || p.product_name))
-    .map((p) => normalizeDirectOffProduct(p, String(p.code || '')));
-  for (const p of products) {
-    if (p.barcode) writeOffCache(p.barcode, p);
-  }
-  return products;
 }

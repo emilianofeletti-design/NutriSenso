@@ -1,6 +1,17 @@
 import { OFFLINE_CREA_FOODS } from '../data/italianFoods';
+import {
+  EXTRA_BREAKFAST_TEMPLATES,
+  EXTRA_MAIN_MEAL_TEMPLATES,
+  EXTRA_SNACK_TEMPLATES,
+} from '../data/weeklyRecipesCatalog';
+import {
+  MED_BREAKFAST_TEMPLATES,
+  MED_SNACK_TEMPLATES,
+} from '../data/weeklyRecipesMedLight';
+import { MED_MAIN_MEAL_TEMPLATES } from '../data/weeklyRecipesMedMains';
 import { calculateEnergyEstimate, type EnergyEstimate } from './energyCalculator';
 import { normalizeFoodSearchText, searchItalianFoods } from './foodSearch';
+import { stripDiacriticsLower } from './nutriUtils';
 import { getProfileCapabilities } from './profileCapabilities';
 import type {
   CreaFoodItem,
@@ -124,6 +135,8 @@ export interface WeeklyPlanResult {
   excludedDislikes: string[];
   activeFavorites: string[];
   unresolvedDislikeNotice?: string;
+  rebalanceNotice?: string;
+  rebalancedCount?: number;
   rotationSummary: RotationComplianceItem[];
   shoppingList: ShoppingListGroup[];
   avgDailyKcal: number;
@@ -1393,11 +1406,7 @@ function getEffectiveAllergens(profile: UserProfile): Set<string> {
 }
 
 function normalizeForMatch(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .trim();
+  return stripDiacriticsLower(text).trim();
 }
 
 function expandItalianFoodVariants(rawNorm: string): string[] {
@@ -1438,51 +1447,76 @@ function expandItalianFoodVariants(rawNorm: string): string[] {
 const INGREDIENT_TAP_MAP: Array<{ match: RegExp; id: string; label: string }> = [
   { match: /\bsgombro\b/, id: 'sgombro', label: 'Sgombro' },
   { match: /\bsalmone\b/, id: 'salmone', label: 'Salmone' },
-  { match: /\bbranzino\b|\borata\b/, id: 'branzino', label: 'Branzino / Orata' },
+  { match: /\bbranzino\b|\borata\b|\btriglia\b|\bdentice\b|\bricciola\b|\bgallinella\b|\bpescatrice\b/, id: 'branzino', label: 'Pesce bianco / di mare' },
   { match: /\bmerluzzo\b|\bnasello\b/, id: 'merluzzo', label: 'Merluzzo' },
   { match: /\balici\b|\bsarde\b/, id: 'alici', label: 'Alici / Sarde' },
   { match: /\btonno\b/, id: 'tonno', label: 'Tonno' },
+  { match: /\btrota\b/, id: 'trota', label: 'Trota' },
+  { match: /\bsogliola\b|\bplatessa\b/, id: 'sogliola', label: 'Sogliola / Platessa' },
+  { match: /\bpolpo\b|\bcalamari\b|\bcalamaretti\b|\bseppie\b|\bseppioline\b|\bcozze\b|\bvongole\b/, id: 'molluschi', label: 'Molluschi / Frutti di mare' },
+  { match: /\bgamberi\b|\bmazzancolle\b/, id: 'gamberi', label: 'Gamberi' },
+  { match: /\bpesce spada\b/, id: 'pesce spada', label: 'Pesce spada' },
+  { match: /\bbaccala\b|\bstoccafisso\b/, id: 'baccala', label: 'Baccalà' },
   { match: /\bceci\b/, id: 'ceci', label: 'Ceci' },
   { match: /\blenticchie\b/, id: 'lenticchie', label: 'Lenticchie' },
-  { match: /\bcannellini\b|\bborlotti\b|\bfagioli\b/, id: 'fagioli', label: 'Fagioli' },
+  { match: /\bcannellini\b|\bborlotti\b|\bfagioli\b|\bcicerchie\b|\bazuki\b/, id: 'fagioli', label: 'Fagioli' },
   { match: /\bpiselli\b/, id: 'piselli', label: 'Piselli' },
+  { match: /\bedamame\b/, id: 'edamame', label: 'Edamame' },
+  { match: /\blupini\b/, id: 'lupini', label: 'Lupini' },
+  { match: /\bfave\b/, id: 'fave', label: 'Fave' },
   { match: /\bpollo\b/, id: 'pollo', label: 'Pollo' },
   { match: /\btacchino\b/, id: 'tacchino', label: 'Tacchino' },
+  { match: /\bconiglio\b/, id: 'coniglio', label: 'Coniglio' },
   { match: /\bmanzo\b|\bvitello\b|\bbovino\b/, id: 'carne_rossa', label: 'Carne rossa' },
-  { match: /\buovo\b|\buova\b/, id: 'uova', label: 'Uova' },
-  { match: /\byogurt\b/, id: 'yogurt', label: 'Yogurt' },
+  { match: /\buovo\b|\buova\b|\balbume\b/, id: 'uova', label: 'Uova' },
+  { match: /\bskyr\b|\byogurt\b|\bkefir\b/, id: 'yogurt', label: 'Yogurt / Skyr / Kefir' },
   { match: /\bricotta\b/, id: 'ricotta', label: 'Ricotta' },
-  { match: /\bfiocchi di latte\b|\bmozzarella\b/, id: 'latticini', label: 'Latticini freschi' },
-  { match: /\btofu\b|\bsoia\b/, id: 'tofu', label: 'Tofu / Soia' },
-  { match: /\bbroccoli\b|\bcavolfiore\b/, id: 'broccoli', label: 'Broccoli' },
+  { match: /\bfiocchi di latte\b|\bmozzarella\b|\bprimo sale\b|\bstracchino\b|\brobiola\b|\bcaprino\b|\bfeta\b|\bparmigiano\b/, id: 'latticini', label: 'Latticini freschi' },
+  { match: /\btofu\b|\btempeh\b|\bsoia\b/, id: 'tofu', label: 'Tofu / Tempeh / Soia' },
+  { match: /\bseitan\b/, id: 'seitan', label: 'Seitan' },
+  { match: /\bbroccoli\b|\bcavolfiore\b|\bcavolo\b|\bverza\b|\bcime di rapa\b|\bfriarielli\b/, id: 'broccoli', label: 'Broccoli e cavoli' },
   { match: /\bfinocchi/, id: 'finocchi', label: 'Finocchi' },
-  { match: /\bzucchin/, id: 'zucchine', label: 'Zucchine' },
-  { match: /\bspinaci\b|\bbietole\b/, id: 'spinaci', label: 'Spinaci e bietole' },
+  { match: /\bzucchin|\bfiori di zucca\b|\btaccole\b/, id: 'zucchine', label: 'Zucchine' },
+  { match: /\bmelanzan/, id: 'melanzane', label: 'Melanzane' },
+  { match: /\bspinaci\b|\bbietole\b|\bcicoria\b|\bscarola\b|\bpuntarelle\b|\bagretti\b/, id: 'spinaci', label: 'Verdure a foglia' },
   { match: /\bpomodor|\bdatterini\b/, id: 'pomodori', label: 'Pomodori' },
+  { match: /\bpatate dolci\b/, id: 'patate dolci', label: 'Patate dolci' },
   { match: /\bpatat/, id: 'patate', label: 'Patate' },
+  { match: /\basparagi\b/, id: 'asparagi', label: 'Asparagi' },
+  { match: /\bradichio\b|\bradicchio\b/, id: 'radicchio', label: 'Radicchio' },
+  { match: /\bzucca\b/, id: 'zucca', label: 'Zucca' },
   { match: /\bcarote\b/, id: 'carote', label: 'Carote' },
   { match: /\brucola\b/, id: 'rucola', label: 'Rucola' },
   { match: /\bfagiolini\b/, id: 'fagiolini', label: 'Fagiolini' },
   { match: /\bcetriol/, id: 'cetrioli', label: 'Cetrioli' },
+  { match: /\bfungh/, id: 'funghi', label: 'Funghi' },
+  { match: /\bcarciof/, id: 'carciofi', label: 'Carciofi' },
+  { match: /\bpeperon|\bfriggitelli\b/, id: 'peperoni', label: 'Peperoni' },
   { match: /\bavena\b/, id: 'avena', label: 'Avena' },
   { match: /\bfarro\b/, id: 'farro', label: 'Farro' },
+  { match: /\borzo\b/, id: 'orzo', label: 'Orzo' },
+  { match: /\bmiglio\b|\bamaranto\b/, id: 'miglio', label: 'Miglio' },
   { match: /\bquinoa\b/, id: 'quinoa', label: 'Quinoa' },
   { match: /\bsaraceno\b/, id: 'grano saraceno', label: 'Grano saraceno' },
   { match: /\briso\b/, id: 'riso', label: 'Riso' },
-  { match: /\bpasta\b/, id: 'pasta', label: 'Pasta' },
-  { match: /\bpane\b/, id: 'pane', label: 'Pane' },
+  { match: /\bpasta\b|\bspaghetti\b|\bfusilli\b|\bpenne\b|\bfregola\b|\borecchiette\b|\bmaltagliati\b|\btrofie\b|\bcavatelli\b|\bcouscous\b|\bbulgur\b/, id: 'pasta', label: 'Pasta / Cereali' },
+  { match: /\bpane\b|\bfette croccanti\b|\bpiadina\b|\bcarasau\b|\bfrisella\b|\btaralli\b/, id: 'pane', label: 'Pane' },
   { match: /\bpolenta\b|\bmais\b/, id: 'mais', label: 'Mais / Polenta' },
   { match: /\bnoci\b/, id: 'noci', label: 'Noci' },
   { match: /\bmandorle\b/, id: 'mandorle', label: 'Mandorle' },
-  { match: /\bsemi di zucca\b|\bsemi di girasole\b|\bsemi di lino\b/, id: 'semi', label: 'Semi oleosi' },
+  { match: /\bnocciol/, id: 'nocciole', label: 'Nocciole' },
+  { match: /\bpistacch/, id: 'pistacchi', label: 'Pistacchi' },
+  { match: /\bpinoli\b|\banacardi\b/, id: 'pinoli', label: 'Pinoli / Frutta secca' },
+  { match: /\bsemi di chia\b|\bsemi di lino\b|\bsemi di canapa\b|\bsemi di girasole\b|\bsemi di zucca\b|\bsesamo\b|\btahina\b/, id: 'semi', label: 'Semi oleosi' },
   { match: /\bmela\b|\bmele\b/, id: 'mela', label: 'Mela' },
   { match: /\bpera\b|\bpere\b/, id: 'pera', label: 'Pera' },
   { match: /\bkiwi\b/, id: 'kiwi', label: 'Kiwi' },
-  { match: /\barancia\b|\barance\b/, id: 'arancia', label: 'Arancia' },
-  { match: /\bmirtilli\b|\bfrutti di bosco\b/, id: 'mirtilli', label: 'Mirtilli' },
-  { match: /\bfragol[ae]\b/, id: 'fragole', label: 'Fragole' },
+  { match: /\barancia\b|\barance\b|\bmandarini\b|\bclementine\b|\bpompelmo\b/, id: 'arancia', label: 'Agrumi' },
+  { match: /\bmirtilli\b|\blamponi\b|\bmore\b|\bfrutti di bosco\b/, id: 'mirtilli', label: 'Frutti di bosco' },
+  { match: /\bfragol[ae]\b|\bciliegie\b/, id: 'fragole', label: 'Fragole e ciliegie' },
+  { match: /\bpesca\b|\bpesche\b|\balbicocche\b|\bsusine\b|\bprugne\b|\bfich[io]\b|\buva\b|\bmelograno\b|\bnespole\b|\bmelone\b|\banguria\b/, id: 'pesca', label: 'Frutta di stagione' },
   { match: /\bavocado\b/, id: 'avocado', label: 'Avocado' },
-  { match: /\bolio\b/, id: 'olio', label: 'Olio EVO' },
+  { match: /\bolio\b|\bolive\b/, id: 'olio', label: 'Olio EVO e olive' },
 ];
 
 /**
@@ -1531,8 +1565,36 @@ export function extractIngredientPreferences(ingredientName: string): Array<{
   return [extractIngredientPreference(ingredientName)];
 }
 
+function getAllBreakfastTemplates(): PlanMealTemplate[] {
+  return [...BREAKFAST_TEMPLATES, ...EXTRA_BREAKFAST_TEMPLATES, ...MED_BREAKFAST_TEMPLATES];
+}
+
+function getAllSnackTemplates(): PlanMealTemplate[] {
+  return [...SNACK_TEMPLATES, ...EXTRA_SNACK_TEMPLATES, ...MED_SNACK_TEMPLATES];
+}
+
+function getAllMainMealTemplates(): PlanMealTemplate[] {
+  return [...MAIN_MEAL_TEMPLATES, ...EXTRA_MAIN_MEAL_TEMPLATES, ...MED_MAIN_MEAL_TEMPLATES];
+}
+
+export function getWeeklyRecipeCatalogStats(): {
+  total: number;
+  breakfasts: number;
+  snacks: number;
+  mains: number;
+} {
+  const breakfasts = getAllBreakfastTemplates().length;
+  const snacks = getAllSnackTemplates().length;
+  const mains = getAllMainMealTemplates().length;
+  return { total: breakfasts + snacks + mains, breakfasts, snacks, mains };
+}
+
 export function getPlanTemplateTitleById(templateId: string): string | null {
-  const all = [...BREAKFAST_TEMPLATES, ...SNACK_TEMPLATES, ...MAIN_MEAL_TEMPLATES];
+  const all = [
+    ...getAllBreakfastTemplates(),
+    ...getAllSnackTemplates(),
+    ...getAllMainMealTemplates(),
+  ];
   return all.find((t) => t.id === templateId)?.title ?? null;
 }
 
@@ -1671,6 +1733,33 @@ const SUBSTITUTION_GROUPS: Record<SubstitutionGroupId, NutritionalSubstituteOpti
       aisle: 'Ortofrutta fresca',
       allergens: [],
       replacePatterns: [/\bmelanzan[ae]\b/gi],
+    },
+    {
+      id: 'funghi',
+      label: 'Funghi',
+      ingredientName: 'Funghi champignon trifolati',
+      titleForm: 'funghi',
+      aisle: 'Ortofrutta fresca',
+      allergens: [],
+      replacePatterns: [/\bfunghi\s+\w+\b/gi, /\bfungh[io]\b/gi],
+    },
+    {
+      id: 'carciofi',
+      label: 'Carciofi',
+      ingredientName: 'Carciofi freschi',
+      titleForm: 'carciofi',
+      aisle: 'Ortofrutta fresca',
+      allergens: [],
+      replacePatterns: [/\bcarciof[io]\b/gi],
+    },
+    {
+      id: 'peperoni',
+      label: 'Peperoni',
+      ingredientName: 'Peperoni arrostiti',
+      titleForm: 'peperoni',
+      aisle: 'Ortofrutta fresca',
+      allergens: [],
+      replacePatterns: [/\bpeperon[ie]\b/gi],
     },
   ],
   cereali_main: [
@@ -2413,12 +2502,23 @@ function escapeRegex(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function stripSafeCompoundPhrasesForKw(haystack: string, kw: string): string {
+  if (kw === 'oliva' || kw === 'olive') {
+    return haystack.replace(/\bolio\s+(?:extravergine\s+)?d[i'’]\s*oliv[ae]\b/g, 'olio evo');
+  }
+  if (kw === 'zucca' || kw === 'zucche') {
+    return haystack.replace(/\bsemi\s+di\s+zucca\b/g, 'semi oleosi');
+  }
+  return haystack;
+}
+
 function keywordMatchesHaystack(haystack: string, kw: string): boolean {
   if (kw.length < 3) return false;
+  const scopedHaystack = stripSafeCompoundPhrasesForKw(haystack, kw);
   if (kw.length <= 5 && !kw.includes(' ')) {
-    return new RegExp(`\\b${escapeRegex(kw)}\\b`, 'i').test(haystack);
+    return new RegExp(`\\b${escapeRegex(kw)}\\b`, 'i').test(scopedHaystack);
   }
-  return haystack.includes(kw);
+  return scopedHaystack.includes(kw);
 }
 
 function templateMatchesDislikes(
@@ -3063,6 +3163,10 @@ export function getAlternativesForSlot(
   profile: UserProfile,
   prefs: WeeklyPlanPreferences,
   preferredCategory?: ProteinCategory,
+  options?: {
+    includeCrossSlotLight?: boolean;
+    includeAllCategories?: boolean;
+  },
 ): PlanMealTemplate[] {
   const effectiveAllergens = getEffectiveAllergens(profile);
   const caps = getProfileCapabilities(profile, false);
@@ -3072,11 +3176,15 @@ export function getAlternativesForSlot(
   const favTemplateSet = new Set(prefs.favoriteTemplateIds ?? []);
 
   const pool =
-    slot === 'colazione'
-      ? BREAKFAST_TEMPLATES
-      : slot === 'spuntino'
-        ? SNACK_TEMPLATES
-        : MAIN_MEAL_TEMPLATES;
+    slot === 'colazione' || slot === 'spuntino'
+      ? options?.includeCrossSlotLight
+        ? slot === 'colazione'
+          ? [...getAllBreakfastTemplates(), ...getAllSnackTemplates()]
+          : [...getAllSnackTemplates(), ...getAllBreakfastTemplates()]
+        : slot === 'colazione'
+          ? getAllBreakfastTemplates()
+          : getAllSnackTemplates()
+      : getAllMainMealTemplates();
 
   let allowed = pool
     .filter((tpl) => tpl.id !== currentTemplateId)
@@ -3097,13 +3205,20 @@ export function getAlternativesForSlot(
   }
 
   const sortByFavorite = (list: PlanMealTemplate[]) =>
-    [...list].sort(
-      (a, b) =>
+    [...list].sort((a, b) => {
+      const favDiff =
         computeTemplateFavoriteScore(b, favKeywords, favCategories, favTemplateSet) -
-        computeTemplateFavoriteScore(a, favKeywords, favCategories, favTemplateSet),
-    );
+        computeTemplateFavoriteScore(a, favKeywords, favCategories, favTemplateSet);
+      if (favDiff !== 0) return favDiff;
+      if (preferredCategory && options?.includeAllCategories) {
+        const aSame = a.proteinCategory === preferredCategory ? 1 : 0;
+        const bSame = b.proteinCategory === preferredCategory ? 1 : 0;
+        if (aSame !== bSame) return bSame - aSame;
+      }
+      return 0;
+    });
 
-  if (preferredCategory) {
+  if (preferredCategory && !options?.includeAllCategories) {
     const sameCategory = allowed.filter((t) => t.proteinCategory === preferredCategory);
     if (sameCategory.length > 0) return sortByFavorite(sameCategory);
   }
@@ -3221,22 +3336,32 @@ export function generateWeeklyMealPlan(
       return potassiumScore(b) - potassiumScore(a);
     });
 
-  let safeBreakfasts = filterPool(BREAKFAST_TEMPLATES, caps.showGlycemia);
-  if (safeBreakfasts.length === 0) safeBreakfasts = [BREAKFAST_TEMPLATES[4]];
+  const allBreakfastsPool = getAllBreakfastTemplates();
+  const allSnacksPool = getAllSnackTemplates();
+  const allMainsPool = getAllMainMealTemplates();
+
+  let safeBreakfasts = filterPool(allBreakfastsPool, caps.showGlycemia);
+  if (safeBreakfasts.length === 0) safeBreakfasts = [allBreakfastsPool[4]];
   safeBreakfasts = sortBreakfasts(safeBreakfasts);
-  const baseBreakfasts = sortBreakfasts(filterClinicalPool(BREAKFAST_TEMPLATES, caps.showGlycemia));
+  const baseBreakfasts = sortBreakfasts(filterClinicalPool(allBreakfastsPool, caps.showGlycemia));
   const safeBreakfastById = new Map(safeBreakfasts.map((t) => [t.id, t]));
 
-  let safeSnacks = filterPool(SNACK_TEMPLATES, caps.showGlycemia);
-  if (safeSnacks.length === 0) safeSnacks = [SNACK_TEMPLATES[3]];
+  let safeSnacks = filterPool(allSnacksPool, caps.showGlycemia);
+  if (safeSnacks.length === 0) safeSnacks = [allSnacksPool[3]];
   safeSnacks = sortSnacks(safeSnacks);
-  const baseSnacks = sortSnacks(filterClinicalPool(SNACK_TEMPLATES, caps.showGlycemia));
+  const baseSnacks = sortSnacks(filterClinicalPool(allSnacksPool, caps.showGlycemia));
   const safeSnackById = new Map(safeSnacks.map((t) => [t.id, t]));
 
-  let safeMains = filterPool(MAIN_MEAL_TEMPLATES, caps.showGlycemia);
-  if (safeMains.length === 0) safeMains = [MAIN_MEAL_TEMPLATES[1]];
+  // Allow cross-slot swaps (Colazione <-> Spuntino / Merenda) transparently
+  const safeLightById = new Map<string, PlanMealTemplate>([
+    ...safeSnackById.entries(),
+    ...safeBreakfastById.entries(),
+  ]);
+
+  let safeMains = filterPool(allMainsPool, caps.showGlycemia);
+  if (safeMains.length === 0) safeMains = [allMainsPool[1]];
   safeMains = sortMains(safeMains);
-  const baseMains = sortMains(filterClinicalPool(MAIN_MEAL_TEMPLATES, caps.showGlycemia));
+  const baseMains = sortMains(filterClinicalPool(allMainsPool, caps.showGlycemia));
   const safeMainById = new Map(safeMains.map((t) => [t.id, t]));
 
   const pickStableFromPool = (
@@ -3244,7 +3369,20 @@ export function generateWeeklyMealPlan(
     safePool: PlanMealTemplate[],
     safeById: Map<string, PlanMealTemplate>,
     indexExpr: number,
+    avoidIds?: Set<string>,
   ): PlanMealTemplate => {
+    if (avoidIds && safePool.length > 1) {
+      for (let probe = 0; probe < safePool.length; probe++) {
+        const candidateIdx = (indexExpr + probe) % Math.max(1, basePool.length);
+        const baseCand = basePool[candidateIdx];
+        const adapted = baseCand ? safeById.get(baseCand.id) : undefined;
+        if (adapted && !avoidIds.has(adapted.id)) return adapted;
+      }
+      for (let probe = 0; probe < safePool.length; probe++) {
+        const candidate = safePool[(indexExpr + probe) % safePool.length];
+        if (!avoidIds.has(candidate.id)) return candidate;
+      }
+    }
     if (basePool.length > 0) {
       const candidate = basePool[indexExpr % basePool.length];
       const adapted = safeById.get(candidate.id);
@@ -3259,6 +3397,147 @@ export function generateWeeklyMealPlan(
     effectiveAllergens,
     energyProfile.enabled,
   );
+
+  // PASS 1: Lock valid user overrides (including swapped Pranzo <-> Cena & Colazione <-> Spuntino)
+  const lockedMainBySlotKey = new Map<string, PlanMealTemplate>();
+  const lockedProteinCounts: Record<ProteinCategory, number> = {
+    legumi: 0,
+    pesce: 0,
+    carne_bianca: 0,
+    uova: 0,
+    latticini: 0,
+    carne_rossa: 0,
+    vegetale: 0,
+  };
+  const usedMainTemplateIds = new Set<string>();
+  const usedLightIdsPerDay: Array<Set<string>> = Array.from({ length: 7 }, () => new Set<string>());
+
+  for (let dayIdx = 0; dayIdx < 7; dayIdx++) {
+    const lightKeys =
+      prefs.snackCadence === 'due_spuntini'
+        ? [`${dayIdx}-colazione`, `${dayIdx}-spuntino_mattina`, `${dayIdx}-merenda`]
+        : [`${dayIdx}-colazione`, `${dayIdx}-merenda`];
+    for (const k of lightKeys) {
+      const ovId = customOverrides[k];
+      const ovTpl = ovId ? safeLightById.get(ovId) : undefined;
+      if (ovTpl) usedLightIdsPerDay[dayIdx].add(ovTpl.id);
+    }
+    for (const slotName of ['pranzo', 'cena'] as const) {
+      const k = `${dayIdx}-${slotName}`;
+      const ovId = customOverrides[k];
+      const ovTpl = ovId ? safeMainById.get(ovId) : undefined;
+      if (ovTpl) {
+        lockedMainBySlotKey.set(k, ovTpl);
+        usedMainTemplateIds.add(ovTpl.id);
+        if (ovTpl.proteinCategory) {
+          lockedProteinCounts[ovTpl.proteinCategory] += 1;
+        }
+      }
+    }
+  }
+
+  // PASS 2: Rebalance protein rotation for ALL remaining unlocked main slots automatically
+  // so swapping Lunch <-> Dinner or picking another dish keeps CREA/LARN targets intact.
+  const targetCategoryCounts: Record<ProteinCategory, number> = {
+    legumi: 0,
+    pesce: 0,
+    carne_bianca: 0,
+    uova: 0,
+    latticini: 0,
+    carne_rossa: 0,
+    vegetale: 0,
+  };
+  for (const cat of proteinSequence) {
+    targetCategoryCounts[cat] += 1;
+  }
+
+  const remainingCategoryCounts: Record<ProteinCategory, number> = {
+    legumi: Math.max(0, targetCategoryCounts.legumi - lockedProteinCounts.legumi),
+    pesce: Math.max(0, targetCategoryCounts.pesce - lockedProteinCounts.pesce),
+    carne_bianca: Math.max(0, targetCategoryCounts.carne_bianca - lockedProteinCounts.carne_bianca),
+    uova: Math.max(0, targetCategoryCounts.uova - lockedProteinCounts.uova),
+    latticini: Math.max(0, targetCategoryCounts.latticini - lockedProteinCounts.latticini),
+    carne_rossa: Math.max(0, targetCategoryCounts.carne_rossa - lockedProteinCounts.carne_rossa),
+    vegetale: Math.max(0, targetCategoryCounts.vegetale - lockedProteinCounts.vegetale),
+  };
+
+  const unlockedMainKeys: Array<{ dayIdx: number; slotName: 'pranzo' | 'cena'; slotKey: string; baseIdx: number }> = [];
+  for (let dayIdx = 0; dayIdx < 7; dayIdx++) {
+    const pKey = `${dayIdx}-pranzo`;
+    if (!lockedMainBySlotKey.has(pKey)) {
+      unlockedMainKeys.push({ dayIdx, slotName: 'pranzo', slotKey: pKey, baseIdx: dayIdx * 2 });
+    }
+    const cKey = `${dayIdx}-cena`;
+    if (!lockedMainBySlotKey.has(cKey)) {
+      unlockedMainKeys.push({ dayIdx, slotName: 'cena', slotKey: cKey, baseIdx: dayIdx * 2 + 1 });
+    }
+  }
+
+  const rebalancedCategoryBySlotKey = new Map<string, ProteinCategory>();
+  const totalRemainingNeeded = unlockedMainKeys.length;
+  const remainingPool: ProteinCategory[] = [];
+  (['legumi', 'pesce', 'carne_bianca', 'uova', 'latticini', 'carne_rossa', 'vegetale'] as ProteinCategory[]).forEach(
+    (cat) => {
+      for (let i = 0; i < remainingCategoryCounts[cat]; i++) {
+        remainingPool.push(cat);
+      }
+    },
+  );
+
+  // If user added extra of some category, fill any remaining unlocked deficit cleanly respecting dislikes & allergens
+  const rebalanceFillOrder: ProteinCategory[] = (
+    ['legumi', 'pesce', 'carne_bianca', 'latticini', 'vegetale'] as ProteinCategory[]
+  ).filter((cat) => targetCategoryCounts[cat] > 0 || safeMains.some((m) => m.proteinCategory === cat && !excludedCategories.has(cat)));
+  let fillCursor = 0;
+  while (remainingPool.length < totalRemainingNeeded) {
+    const nextCat =
+      rebalanceFillOrder.length > 0
+        ? rebalanceFillOrder[fillCursor % rebalanceFillOrder.length]
+        : 'legumi';
+    remainingPool.push(nextCat);
+    fillCursor += 1;
+  }
+
+  // If user locked a slot with a category different from the slot's default, trim surplus categories cleanly
+  if (remainingPool.length > totalRemainingNeeded) {
+    const trimOrder: ProteinCategory[] = ['carne_rossa', 'uova', 'carne_bianca', 'latticini', 'vegetale', 'pesce', 'legumi'];
+    for (const trimCat of trimOrder) {
+      while (remainingPool.length > totalRemainingNeeded) {
+        const idx = remainingPool.lastIndexOf(trimCat);
+        if (idx === -1) break;
+        remainingPool.splice(idx, 1);
+      }
+      if (remainingPool.length <= totalRemainingNeeded) break;
+    }
+  }
+
+  // Assign unlocked slots: first try keeping original sequence category if still in remainingPool and doesn't clash same-day
+  const unassignedUnlocked: typeof unlockedMainKeys = [];
+  for (const item of unlockedMainKeys) {
+    const preferred = proteinSequence[item.baseIdx];
+    const siblingSlotKey = `${item.dayIdx}-${item.slotName === 'pranzo' ? 'cena' : 'pranzo'}`;
+    const siblingCat =
+      lockedMainBySlotKey.get(siblingSlotKey)?.proteinCategory ??
+      rebalancedCategoryBySlotKey.get(siblingSlotKey);
+    const poolIdx = remainingPool.indexOf(preferred);
+    if (poolIdx !== -1 && preferred !== siblingCat) {
+      rebalancedCategoryBySlotKey.set(item.slotKey, preferred);
+      remainingPool.splice(poolIdx, 1);
+    } else {
+      unassignedUnlocked.push(item);
+    }
+  }
+  for (const item of unassignedUnlocked) {
+    const siblingSlotKey = `${item.dayIdx}-${item.slotName === 'pranzo' ? 'cena' : 'pranzo'}`;
+    const siblingCat =
+      lockedMainBySlotKey.get(siblingSlotKey)?.proteinCategory ??
+      rebalancedCategoryBySlotKey.get(siblingSlotKey);
+    let pickIdx = remainingPool.findIndex((c) => c !== siblingCat);
+    if (pickIdx === -1) pickIdx = 0;
+    const pickedCat = remainingPool.splice(pickIdx, 1)[0] ?? 'legumi';
+    rebalancedCategoryBySlotKey.set(item.slotKey, pickedCat);
+  }
+
   const categoryUseCount: Record<string, number> = {};
   const actualProteinCounts: Record<ProteinCategory, number> = {
     legumi: 0,
@@ -3276,23 +3555,47 @@ export function generateWeeklyMealPlan(
     const matchingBase = baseMains.filter((m) => m.proteinCategory === cat);
     const usedIdx = categoryUseCount[cat] || 0;
     categoryUseCount[cat] = usedIdx + 1;
-    // When user marked favorites in this category and seedOffset === 0, pick favorites first cleanly
-    const favPool = safePool.filter((m) => scoreFav(m) > 0);
-    if (favPool.length > 0 && prefs.seedOffset === 0 && usedIdx < favPool.length) {
-      return favPool[usedIdx];
+
+    // Prioritize favorites not yet used in this week
+    const unusedFavPool = safePool.filter((m) => scoreFav(m) > 0 && !usedMainTemplateIds.has(m.id));
+    if (unusedFavPool.length > 0 && prefs.seedOffset === 0) {
+      const picked = unusedFavPool[0];
+      usedMainTemplateIds.add(picked.id);
+      return picked;
     }
+
     const indexExpr = usedIdx + prefs.seedOffset * 3 + Math.floor(slotIndex / 2);
+    // Try avoiding repeating any locked or previously chosen recipe across all 14 main slots
     if (matchingBase.length > 0) {
-      const baseCandidate = matchingBase[indexExpr % matchingBase.length];
-      const adapted = safeMainById.get(baseCandidate.id);
-      if (adapted) return adapted;
+      for (let probe = 0; probe < matchingBase.length; probe++) {
+        const baseCandidate = matchingBase[(indexExpr + probe) % matchingBase.length];
+        const adapted = safeMainById.get(baseCandidate.id);
+        if (adapted && !usedMainTemplateIds.has(adapted.id)) {
+          usedMainTemplateIds.add(adapted.id);
+          return adapted;
+        }
+      }
     }
-    return safePool[indexExpr % safePool.length];
+    for (let probe = 0; probe < safePool.length; probe++) {
+      const candidate = safePool[(indexExpr + probe) % safePool.length];
+      if (!usedMainTemplateIds.has(candidate.id)) {
+        usedMainTemplateIds.add(candidate.id);
+        return candidate;
+      }
+    }
+    const fallback = safePool[indexExpr % safePool.length];
+    usedMainTemplateIds.add(fallback.id);
+    return fallback;
   };
 
-  // Infuse user favorite foods (including any of the 1,162 catalog foods!) into compatible slots
+  // Infuse user favorite foods (including any of the 1,182 catalog foods!) into compatible slots
   // and vary compatible whole-food ingredients across seedOffset rotations.
   const { keywords: dislikedKeywordsForSwap } = resolveFoodPreferenceKeywords(prefs.dislikedFoods);
+  let activeLightOverridesCount = 0;
+  const usedWeekBreakfastIds = new Set<string>(
+    Array.from(usedLightIdsPerDay.flatMap((s) => Array.from(s))),
+  );
+
   const rawDaysSelection = DAYS_IT.map((dayInfo, dayIdx) => {
     const slots: Array<{
       slotKey: string;
@@ -3302,89 +3605,101 @@ export function generateWeeklyMealPlan(
       hasCustomOverride: boolean;
     }> = [];
 
-    const bkDefault = pickStableFromPool(
-      baseBreakfasts,
-      safeBreakfasts,
-      safeBreakfastById,
-      dayIdx + prefs.seedOffset,
-    );
     const bkOverrideId = customOverrides[`${dayIdx}-colazione`];
+    const bkOverrideTpl = bkOverrideId ? safeLightById.get(bkOverrideId) : undefined;
     const bkTpl =
-      (bkOverrideId ? safeBreakfastById.get(bkOverrideId) : undefined) || bkDefault;
+      bkOverrideTpl ||
+      pickStableFromPool(
+        baseBreakfasts,
+        safeBreakfasts,
+        safeBreakfastById,
+        dayIdx + prefs.seedOffset,
+        usedWeekBreakfastIds,
+      );
+    usedWeekBreakfastIds.add(bkTpl.id);
+    usedLightIdsPerDay[dayIdx].add(bkTpl.id);
+    if (bkOverrideTpl) activeLightOverridesCount += 1;
     slots.push({
       slotKey: `${dayIdx}-colazione`,
       slotOverride: 'colazione',
       slotLabel: 'Colazione',
       tpl: bkTpl,
-      hasCustomOverride: Boolean(bkOverrideId && safeBreakfastById.has(bkOverrideId)),
+      hasCustomOverride: Boolean(bkOverrideTpl),
     });
 
     if (prefs.snackCadence === 'due_spuntini') {
-      const sn1Default = pickStableFromPool(
-        baseSnacks,
-        safeSnacks,
-        safeSnackById,
-        dayIdx * 2 + prefs.seedOffset,
-      );
       const sn1OverrideId = customOverrides[`${dayIdx}-spuntino_mattina`];
+      const sn1OverrideTpl = sn1OverrideId ? safeLightById.get(sn1OverrideId) : undefined;
       const sn1Tpl =
-        (sn1OverrideId ? safeSnackById.get(sn1OverrideId) : undefined) || sn1Default;
+        sn1OverrideTpl ||
+        pickStableFromPool(
+          baseSnacks,
+          safeSnacks,
+          safeSnackById,
+          dayIdx * 2 + prefs.seedOffset,
+          usedLightIdsPerDay[dayIdx],
+        );
+      usedLightIdsPerDay[dayIdx].add(sn1Tpl.id);
+      if (sn1OverrideTpl) activeLightOverridesCount += 1;
       slots.push({
         slotKey: `${dayIdx}-spuntino_mattina`,
         slotOverride: 'spuntino',
         slotLabel: 'Spuntino mattina',
         tpl: sn1Tpl,
-        hasCustomOverride: Boolean(sn1OverrideId && safeSnackById.has(sn1OverrideId)),
+        hasCustomOverride: Boolean(sn1OverrideTpl),
       });
     }
 
-    const lunchCat = proteinSequence[dayIdx * 2];
-    const lunchDefault = pickMainForCategory(lunchCat, dayIdx * 2);
-    const lunchOverrideId = customOverrides[`${dayIdx}-pranzo`];
-    const lunchTpl =
-      (lunchOverrideId ? safeMainById.get(lunchOverrideId) : undefined) || lunchDefault;
+    const lunchSlotKey = `${dayIdx}-pranzo`;
+    const lockedLunch = lockedMainBySlotKey.get(lunchSlotKey);
+    const lunchCat = rebalancedCategoryBySlotKey.get(lunchSlotKey) ?? proteinSequence[dayIdx * 2];
+    const lunchTpl = lockedLunch || pickMainForCategory(lunchCat, dayIdx * 2);
     if (lunchTpl.proteinCategory) {
       actualProteinCounts[lunchTpl.proteinCategory] += 1;
     }
     slots.push({
-      slotKey: `${dayIdx}-pranzo`,
+      slotKey: lunchSlotKey,
       slotOverride: 'pranzo',
       slotLabel: 'Pranzo',
       tpl: lunchTpl,
-      hasCustomOverride: Boolean(lunchOverrideId && safeMainById.has(lunchOverrideId)),
+      hasCustomOverride: Boolean(lockedLunch),
     });
 
-    const sn2Default = pickStableFromPool(
-      baseSnacks,
-      safeSnacks,
-      safeSnackById,
-      dayIdx * 2 + 1 + prefs.seedOffset,
-    );
     const sn2OverrideId = customOverrides[`${dayIdx}-merenda`];
+    const sn2OverrideTpl = sn2OverrideId ? safeLightById.get(sn2OverrideId) : undefined;
     const sn2Tpl =
-      (sn2OverrideId ? safeSnackById.get(sn2OverrideId) : undefined) || sn2Default;
+      sn2OverrideTpl ||
+      pickStableFromPool(
+        baseSnacks,
+        safeSnacks,
+        safeSnackById,
+        dayIdx * 2 + 1 + prefs.seedOffset,
+        usedLightIdsPerDay[dayIdx],
+      );
+    usedLightIdsPerDay[dayIdx].add(sn2Tpl.id);
+    if (sn2OverrideTpl) activeLightOverridesCount += 1;
     slots.push({
       slotKey: `${dayIdx}-merenda`,
       slotOverride: 'spuntino',
       slotLabel: 'Merenda',
       tpl: sn2Tpl,
-      hasCustomOverride: Boolean(sn2OverrideId && safeSnackById.has(sn2OverrideId)),
+      hasCustomOverride: Boolean(sn2OverrideTpl),
     });
 
-    const dinnerCat = proteinSequence[dayIdx * 2 + 1];
-    const dinnerDefault = pickMainForCategory(dinnerCat, dayIdx * 2 + 1);
-    const dinnerOverrideId = customOverrides[`${dayIdx}-cena`];
-    const dinnerTpl =
-      (dinnerOverrideId ? safeMainById.get(dinnerOverrideId) : undefined) || dinnerDefault;
+    const dinnerSlotKey = `${dayIdx}-cena`;
+    const lockedDinner = lockedMainBySlotKey.get(dinnerSlotKey);
+    const dinnerCat =
+      rebalancedCategoryBySlotKey.get(dinnerSlotKey) ?? proteinSequence[dayIdx * 2 + 1];
+    const dinnerTpl = lockedDinner || pickMainForCategory(dinnerCat, dayIdx * 2 + 1);
     if (dinnerTpl.proteinCategory) {
       actualProteinCounts[dinnerTpl.proteinCategory] += 1;
     }
     slots.push({
-      slotKey: `${dayIdx}-cena`,
+      slotKey: dinnerSlotKey,
       slotOverride: 'cena',
       slotLabel: 'Cena',
       tpl: dinnerTpl,
-      hasCustomOverride: Boolean(dinnerOverrideId && safeMainById.has(dinnerOverrideId)),
+      hasCustomOverride: Boolean(lockedDinner),
     });
 
     return { dayInfo, dayIdx, slots };
@@ -3701,6 +4016,14 @@ export function generateWeeklyMealPlan(
     ? 'Le esclusioni selezionate insieme agli allergeni clinici lasciano pochissime ricette disponibili in alcuni slot: gli allergeni restano sempre protetti al 100%, mentre in qualche pasto è stato mantenuto un piatto compatibile.'
     : undefined;
 
+  const rebalancedCount = lockedMainBySlotKey.size + activeLightOverridesCount;
+  const rebalanceNotice =
+    rebalancedCount > 0
+      ? `Piano ribilanciato automaticamente su ${rebalancedCount} ${
+          rebalancedCount === 1 ? 'pasto personalizzato' : 'pasti personalizzati'
+        }: rotazione settimanale, apporti e lista della spesa sono già aggiornati.`
+      : undefined;
+
   const avgDailyKcal = Math.round(days.reduce((s, d) => s + d.totals.kcal, 0) / 7);
   const avgDailyFiber =
     Math.round((days.reduce((s, d) => s + d.totals.fiberGrams, 0) / 7) * 10) / 10;
@@ -3716,6 +4039,8 @@ export function generateWeeklyMealPlan(
     excludedDislikes,
     activeFavorites,
     unresolvedDislikeNotice,
+    rebalanceNotice,
+    rebalancedCount,
     rotationSummary,
     shoppingList,
     avgDailyKcal,

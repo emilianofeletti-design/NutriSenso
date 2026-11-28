@@ -9,8 +9,11 @@ import {
   ShieldAlert,
   X,
 } from 'lucide-react';
-import { ALLERGEN_CATALOG, HEALTH_CONDITIONS } from '../data/italianFoods';
 import { generateDeterministicGuidance } from '../services/deterministicEngine';
+import {
+  buildAdaptiveQuickPrompts,
+  getProfileBadgeLabels,
+} from '../services/nutriUtils';
 import { getProfileCapabilities } from '../services/profileCapabilities';
 import type {
   BloodPressureReading,
@@ -159,6 +162,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           allergenAlert,
         });
       } catch (err) {
+        if (!customText) setInput(text);
         setErrorMsg(err instanceof Error ? err.message : 'Impossibile elaborare la richiesta.');
       } finally {
         setIsSending(false);
@@ -172,6 +176,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       isSending,
       mealNutritionMap,
       meals,
+      messages,
       onAddMessage,
       onClearPendingProduct,
       pendingProduct,
@@ -189,40 +194,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   }, [pendingQuickQuestion, isSending, onClearPendingQuickQuestion, handleSend]);
 
   const capabilities = getProfileCapabilities(profile, energyProfile.enabled);
-
-  const quickPrompts: string[] = [
-    'Come sto andando oggi?',
-    'Cosa mangio stasera per restare nei miei obiettivi?',
-  ];
-  if (capabilities.showGlycemia) {
-    quickPrompts.push('Glicemia bassa: cosa faccio subito?');
-    quickPrompts.push('Posso mangiare pasta o patate?');
-  }
-  if (capabilities.showBloodPressure) {
-    quickPrompts.push('Come va la mia pressione e come ridurre il sale?');
-  }
-  if (capabilities.hasWeightFocus) {
-    quickPrompts.push('Quante kcal dovrei assumere oggi?');
-  }
-  if (capabilities.hasCholesterol) {
-    quickPrompts.push('Quali alimenti aiutano per il colesterolo?');
-  }
-  for (const fallback of [
-    'Idee per un piatto unico equilibrato',
-    'Quanta frutta posso mangiare?',
-    'Quanta acqua dovrei bere al giorno?',
-    'Quante kcal dovrei assumere per il peso?',
-  ]) {
-    if (quickPrompts.length >= 6) break;
-    if (!quickPrompts.includes(fallback)) quickPrompts.push(fallback);
-  }
-
-  const activeConditionLabels = profile.conditions
-    .map((id) => HEALTH_CONDITIONS.find((c) => c.id === id)?.label || id)
-    .slice(0, 3);
-  const activeAllergenLabels = profile.allergens
-    .map((id) => ALLERGEN_CATALOG.find((a) => a.id === id)?.label || id)
-    .slice(0, 4);
+  const quickPrompts = buildAdaptiveQuickPrompts(capabilities, 6);
+  const {
+    conditionLabels: activeConditionLabels,
+    allergenLabels: activeAllergenLabels,
+  } = getProfileBadgeLabels(profile, { conditions: 3, allergens: 4 });
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -243,7 +219,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               type="button"
               onClick={() => setShowMobilePrompts((prev) => !prev)}
               aria-expanded={showMobilePrompts}
-              className="lg:hidden min-h-[42px] inline-flex items-center gap-1.5 rounded-xl border border-[#DDD3C3] bg-[#FFFBF3] px-3 py-2 text-xs font-semibold text-[#1F2922] hover:bg-[#F5EFE5] transition-colors whitespace-nowrap"
+              className="lg:hidden min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[#DDD3C3] bg-[#FFFBF3] px-3 py-2 text-xs font-semibold text-[#1F2922] hover:bg-[#F5EFE5] transition-colors whitespace-nowrap"
             >
               <HelpCircle className="w-4 h-4 text-[#1E6B4B]" />
               <span>Domande</span>
@@ -256,7 +232,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('scanner')}
-              className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl border border-[#DDD3C3] bg-[#FAF7F2] px-3 py-2 text-xs font-semibold text-[#1F2922] hover:bg-[#F2EBE0] transition-colors whitespace-nowrap"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[#DDD3C3] bg-[#FAF7F2] px-3 py-2 text-xs font-semibold text-[#1F2922] hover:bg-[#F2EBE0] transition-colors whitespace-nowrap"
             >
               <ScanBarcode className="w-4 h-4 text-[#C4652D]" />
               <span className="hidden sm:inline">Leggi etichetta</span>

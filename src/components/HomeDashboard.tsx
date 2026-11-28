@@ -2,6 +2,7 @@ import React from 'react';
 import {
   Activity,
   ArrowRight,
+  CalendarDays,
   Droplets,
   FileText,
   HeartPulse,
@@ -14,7 +15,11 @@ import {
   Type as TypeIcon,
   Utensils,
 } from 'lucide-react';
-import { ALLERGEN_CATALOG, HEALTH_CONDITIONS, MINDFUL_GOALS } from '../data/italianFoods';
+import {
+  buildAdaptiveQuickPrompts,
+  getProfileBadgeLabels,
+  toLocalDateKey,
+} from '../services/nutriUtils';
 import {
   FOCUS_MODULES,
   getActiveFocusModules,
@@ -46,6 +51,7 @@ interface HomeDashboardProps {
   onOpenDoctorReport: () => void;
   onAskQuickQuestion: (question: string) => void;
   onQuickLogMeal: () => void;
+  onOpenWeeklyPlan?: () => void;
   onNavigate: (tab: NavTab) => void;
 }
 
@@ -71,6 +77,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   onOpenDoctorReport,
   onAskQuickQuestion,
   onQuickLogMeal,
+  onOpenWeeklyPlan,
   onNavigate,
 }) => {
   const capabilities = getProfileCapabilities(profile, energyProfile.enabled);
@@ -79,34 +86,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     (id) => FOCUS_MODULES.find((m) => m.id === id)?.label || id,
   );
 
-  const quickPrompts: string[] = [
-    'Come sto andando oggi?',
-    'Cosa mangio stasera per restare nei miei obiettivi?',
-  ];
-  if (capabilities.showGlycemia) {
-    quickPrompts.push('Glicemia bassa: cosa faccio subito?');
-  }
-  if (capabilities.showBloodPressure) {
-    quickPrompts.push('Come va la mia pressione e come ridurre il sale?');
-  }
-  if (capabilities.hasWeightFocus) {
-    quickPrompts.push('Quante kcal dovrei assumere oggi?');
-  }
-  if (capabilities.hasCholesterol) {
-    quickPrompts.push('Quali alimenti aiutano per il colesterolo?');
-  }
-  for (const fallback of [
-    'Idee per un piatto unico equilibrato',
-    'Quanta frutta posso mangiare?',
-  ]) {
-    if (quickPrompts.length >= 4) break;
-    if (!quickPrompts.includes(fallback)) quickPrompts.push(fallback);
-  }
+  const quickPrompts = buildAdaptiveQuickPrompts(capabilities, 4);
 
   const latestGlucose = glucoseReadings[0];
   const latestBp = bloodPressureReadings[0];
+  const todayKey = toLocalDateKey(new Date());
   const todayMeals = meals.filter(
-    (m) => new Date(m.eatenAt).toDateString() === new Date().toDateString(),
+    (m) => toLocalDateKey(new Date(m.eatenAt)) === todayKey,
   );
   const todayMealsCount = todayMeals.length;
   const freshRatio =
@@ -114,15 +100,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       ? Math.round((meals.filter((m) => m.novaGroup <= 2).length / meals.length) * 100)
       : 100;
 
-  const activeConditionLabels = profile.conditions
-    .map((id) => HEALTH_CONDITIONS.find((c) => c.id === id)?.label || id)
-    .slice(0, 3);
-  const activeGoalLabels = profile.goals
-    .map((id) => MINDFUL_GOALS.find((g) => g.id === id)?.label || id)
-    .slice(0, 3);
-  const activeAllergenLabels = profile.allergens
-    .map((id) => ALLERGEN_CATALOG.find((a) => a.id === id)?.label || id)
-    .slice(0, 4);
+  const {
+    conditionLabels: activeConditionLabels,
+    goalLabels: activeGoalLabels,
+    allergenLabels: activeAllergenLabels,
+  } = getProfileBadgeLabels(profile, { conditions: 3, goals: 3, allergens: 4 });
 
   const greetingName =
     profile.displayName && profile.displayName !== 'Ospite'
@@ -187,7 +169,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('profilo')}
-            className="min-h-[40px] inline-flex items-center gap-1 font-semibold text-[#C4652D] hover:underline whitespace-nowrap shrink-0"
+            className="min-h-[44px] inline-flex items-center gap-1 font-semibold text-[#C4652D] hover:underline whitespace-nowrap shrink-0"
           >
             <span>Modifica nel Profilo</span>
             <ArrowRight className="w-3.5 h-3.5" />
@@ -205,7 +187,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate('diario')}
-                className="min-h-[40px] px-2 text-xs font-semibold text-[#1E6B4B] hover:underline whitespace-nowrap"
+                className="min-h-[44px] px-2 text-xs font-semibold text-[#1E6B4B] hover:underline whitespace-nowrap"
               >
                 Vai al diario
               </button>
@@ -373,6 +355,15 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 <HeartPulse className="w-5 h-5 text-[#C4652D]" />
                 <span className="text-sm font-semibold text-[#1F2922]">Registra pressione</span>
               </button>
+            ) : onOpenWeeklyPlan ? (
+              <button
+                type="button"
+                onClick={onOpenWeeklyPlan}
+                className="min-h-[64px] col-span-2 sm:col-span-1 rounded-2xl border border-[#E8DFD1] bg-white p-3.5 text-left hover:border-[#1E6B4B]/50 hover:bg-[#F7FAF7] transition-colors flex flex-col justify-between gap-2"
+              >
+                <CalendarDays className="w-5 h-5 text-[#1E6B4B]" />
+                <span className="text-sm font-semibold text-[#1F2922]">Piano 7 giorni</span>
+              </button>
             ) : (
               <button
                 type="button"
@@ -439,7 +430,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate('profilo')}
-                className="min-h-[40px] px-2 text-xs font-semibold text-[#1E6B4B] hover:underline whitespace-nowrap"
+                className="min-h-[44px] px-2 text-xs font-semibold text-[#1E6B4B] hover:underline whitespace-nowrap"
               >
                 Modifica
               </button>

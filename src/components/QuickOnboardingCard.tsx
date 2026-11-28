@@ -247,7 +247,7 @@ export const QuickOnboardingCard: React.FC<QuickOnboardingCardProps> = ({
               >
                 Celiachia (senza glutine)
               </button>
-              {ALLERGEN_CATALOG.slice(0, 7).map((item) => {
+              {ALLERGEN_CATALOG.map((item) => {
                 const active = selectedAllergens.includes(item.id);
                 return (
                   <button

@@ -419,7 +419,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           className="lg:col-span-8 bg-white rounded-3xl border border-[#E4E9E3] p-5 sm:p-6 space-y-6"
         >
           {/* Multi-Select Adaptive Modules Selector */}
-          <div className="rounded-2xl border border-[#E8DFD1] bg-[#FFFBF3] p-4 space-y-3">
+          <div className="pb-5 border-b border-[#EDF1EC] space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="flex items-start gap-2.5">
                 <SlidersHorizontal className="w-4 h-4 text-[#C4652D] shrink-0 mt-0.5" />
@@ -492,7 +492,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
 
           {/* Explicit GDPR Art. 9 & Clinical Consent Box */}
-          <div className="rounded-2xl border border-[#D4DDD3] bg-[#F7FAF6] p-4 space-y-3">
+          <div className="rounded-2xl bg-[#F4F8F4] p-4 space-y-3">
             <div className="flex items-start gap-3">
               <input
                 id="gdpr-health-consent"

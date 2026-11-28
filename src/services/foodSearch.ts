@@ -1,11 +1,9 @@
 import { calculateFoodKcalPer100g } from './energyCalculator';
+import { stripDiacriticsLower } from './nutriUtils';
 import type { CreaFoodItem, OpenFoodFactsProduct } from '../types/nutrition';
 
 export function normalizeFoodSearchText(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
+  return stripDiacriticsLower(text)
     .replace(/['’`]/g, ' ')
     .replace(/[^a-z0-9\s%]/g, ' ')
     .replace(/\s+/g, ' ')

@@ -24,6 +24,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { getLocalDateTimeValue } from '../services/nutriUtils';
 import type {
   GlucoseContext,
   GlucoseReading,
@@ -40,13 +41,6 @@ interface GlycemiaTrackerProps {
   onDeleteReading: (readingId: string) => Promise<void>;
   onUpdateWearableSource: (source: string) => Promise<void>;
   onOpenDoctorReport: () => void;
-}
-
-function getLocalDateTimeValue(date = new Date()): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
-    date.getHours(),
-  )}:${pad(date.getMinutes())}`;
 }
 
 const CONTEXT_LABELS: Record<GlucoseContext, string> = {
@@ -201,6 +195,31 @@ function parseFlexibleTimestamp(raw: string): string | null {
   return null;
 }
 
+function parseCsvRow(line: string, delimiter: string): string[] {
+  const cells: string[] = [];
+  let current = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
 function parseGlucoseCsv(
   text: string,
 ): Array<{ valueMgDl: number; recordedAt: string; noteSuffix: string }> {
@@ -218,9 +237,7 @@ function parseGlucoseCsv(
     const semiCount = (lines[i].match(/;/g) || []).length;
     const commaCount = (lines[i].match(/,/g) || []).length;
     const candDelim = semiCount > commaCount ? ';' : ',';
-    const cols = lines[i]
-      .split(candDelim)
-      .map((c) => c.replace(/^"|"$/g, '').trim().toLowerCase());
+    const cols = parseCsvRow(lines[i], candDelim).map((c) => c.toLowerCase());
 
     const gIdx = cols.findIndex(
       (c) =>
@@ -259,7 +276,7 @@ function parseGlucoseCsv(
 
   const results: Array<{ valueMgDl: number; recordedAt: string; noteSuffix: string }> = [];
   for (let i = headerIdx + 1; i < lines.length; i++) {
-    const cols = lines[i].split(delimiter).map((c) => c.replace(/^"|"$/g, '').trim());
+    const cols = parseCsvRow(lines[i], delimiter);
     const rawVal =
       (glucoseColIdx >= 0 ? cols[glucoseColIdx] : '') ||
       (scanGlucoseColIdx >= 0 ? cols[scanGlucoseColIdx] : '');
@@ -276,8 +293,9 @@ function parseGlucoseCsv(
     });
   }
 
-  // Keep up to 50 most recent readings from the file
-  return results.slice(-50);
+  // Sort newest-first so both ascending and descending sensor CSV exports keep the 50 most recent readings
+  results.sort((a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime());
+  return results.slice(0, 50);
 }
 
 export const GlycemiaTracker: React.FC<GlycemiaTrackerProps> = ({
@@ -295,6 +313,7 @@ export const GlycemiaTracker: React.FC<GlycemiaTrackerProps> = ({
   const [recordedAtLocal, setRecordedAtLocal] = useState(() => getLocalDateTimeValue());
   const [carbsContext, setCarbsContext] = useState('40');
   const [note, setNote] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
   const [lastFeedback, setLastFeedback] = useState<{
     tone: SafetyTone;
@@ -392,8 +411,12 @@ export const GlycemiaTracker: React.FC<GlycemiaTrackerProps> = ({
 
   const handleManualAdd = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
     const numeric = Number(valueInput);
-    if (!Number.isFinite(numeric) || numeric < 35 || numeric > 500) return;
+    if (!Number.isFinite(numeric) || numeric < 35 || numeric > 500) {
+      setFormError('Inserisci un valore di glicemia valido tra 35 e 500 mg/dL.');
+      return;
+    }
 
     const rounded = Math.round(numeric);
     const sourceLabel =
@@ -455,7 +478,19 @@ export const GlycemiaTracker: React.FC<GlycemiaTrackerProps> = ({
       const text = await file.text();
       const parsed = parseGlucoseCsv(text);
 
+      const seenKeys = new Set(
+        readings.map((r) => `${r.recordedAt.slice(0, 16)}|${r.valueMgDl}`),
+      );
+      let importedCount = 0;
+      let skippedDuplicates = 0;
+
       for (const row of parsed) {
+        const dedupKey = `${row.recordedAt.slice(0, 16)}|${row.valueMgDl}`;
+        if (seenKeys.has(dedupKey)) {
+          skippedDuplicates++;
+          continue;
+        }
+        seenKeys.add(dedupKey);
         await onAddReading({
           valueMgDl: row.valueMgDl,
           trend: 'stabile',
@@ -465,13 +500,24 @@ export const GlycemiaTracker: React.FC<GlycemiaTrackerProps> = ({
           note: `Importato da ${file.name}${row.noteSuffix}`,
           recordedAt: row.recordedAt,
         });
+        importedCount++;
       }
 
-      setSyncStatus(
-        parsed.length > 0
-          ? `Importate ${parsed.length} misure reali con data e ora dal file ${file.name}.`
-          : 'Colonna glicemia non riconosciuta nel CSV. Esporta il file standard da LibreView o Dexcom Clarity (con intestazioni mg/dL).',
-      );
+      if (parsed.length === 0) {
+        setSyncStatus(
+          'Colonna glicemia non riconosciuta nel CSV. Esporta il file standard da LibreView o Dexcom Clarity (con intestazioni mg/dL).',
+        );
+      } else if (importedCount === 0) {
+        setSyncStatus(
+          `Tutte le ${skippedDuplicates} misure presenti in ${file.name} erano già state registrate.`,
+        );
+      } else {
+        setSyncStatus(
+          `Importate ${importedCount} misure reali da ${file.name}${
+            skippedDuplicates > 0 ? ` (${skippedDuplicates} duplicati saltati)` : ''
+          }.`,
+        );
+      }
     } catch {
       setSyncStatus('Non riesco a leggere il file scelto.');
     } finally {
@@ -703,6 +749,13 @@ export const GlycemiaTracker: React.FC<GlycemiaTrackerProps> = ({
               />
             </div>
 
+            {formError && (
+              <div className="rounded-xl border border-red-200 bg-red-50/85 p-3 text-xs text-[#991B1B] flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{formError}</span>
+              </div>
+            )}
+
             <div className="flex flex-col sm:flex-row gap-3">
               <input
                 type="text"
@@ -770,7 +823,7 @@ export const GlycemiaTracker: React.FC<GlycemiaTrackerProps> = ({
                           type="button"
                           onClick={() => void onDeleteReading(r.id)}
                           aria-label={`Elimina misura ${r.valueMgDl} mg/dL`}
-                          className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-[#7B847D] hover:text-[#991B1B] hover:bg-red-50 transition-colors"
+                          className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-[#7B847D] hover:text-[#991B1B] hover:bg-red-50 transition-colors"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>

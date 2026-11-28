@@ -21,6 +21,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { escapeCsvCell, getLocalDateTimeValue } from '../services/nutriUtils';
 import type {
   BloodPressureArm,
   BloodPressureContext,
@@ -116,13 +117,6 @@ export function classifyBloodPressure(systolic: number, diastolic: number): BpCl
     feedbackText:
       'La tua pressione è ben equilibrata (< 130/80 mmHg). Continua con le tue buone abitudini e registra periodicamente le misure per il tuo medico.',
   };
-}
-
-function getLocalDateTimeValue(date = new Date()): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
-    date.getHours(),
-  )}:${pad(date.getMinutes())}`;
 }
 
 export const BloodPressureTracker: React.FC<BloodPressureTrackerProps> = ({
@@ -289,22 +283,22 @@ export const BloodPressureTracker: React.FC<BloodPressureTrackerProps> = ({
     const rows = sortedDesc.map((r) => {
       const dt = new Date(r.recordedAt);
       const cls = classifyBloodPressure(r.systolic, r.diastolic);
-      const safeNote = r.note.replace(/[\r\n;]+/g, ' ').trim();
+      const safeNote = r.note.replace(/[\r\n]+/g, ' ').trim();
       return [
-        dt.toLocaleDateString('it-IT'),
-        dt.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }),
-        String(r.systolic),
-        String(r.diastolic),
-        r.pulse > 0 ? String(r.pulse) : '',
-        cls.badgeLabel,
-        CONTEXT_LABELS[r.context],
-        ARM_LABELS[r.arm],
-        safeNote,
+        escapeCsvCell(dt.toLocaleDateString('it-IT')),
+        escapeCsvCell(dt.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })),
+        escapeCsvCell(r.systolic),
+        escapeCsvCell(r.diastolic),
+        escapeCsvCell(r.pulse > 0 ? r.pulse : ''),
+        escapeCsvCell(cls.badgeLabel),
+        escapeCsvCell(CONTEXT_LABELS[r.context]),
+        escapeCsvCell(ARM_LABELS[r.arm]),
+        escapeCsvCell(safeNote),
       ].join(';');
     });
 
     // UTF-8 BOM for clean accented character rendering in Excel (Italy)
-    const csvContent = `\uFEFF${header.join(';')}\n${rows.join('\n')}`;
+    const csvContent = `\uFEFF${header.map((h) => escapeCsvCell(h)).join(';')}\n${rows.join('\n')}`;
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -804,7 +798,7 @@ export const BloodPressureTracker: React.FC<BloodPressureTrackerProps> = ({
                         type="button"
                         onClick={() => void onDeleteReading(item.id)}
                         aria-label="Elimina misura pressione"
-                        className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-[#7B847D] hover:text-[#991B1B] hover:bg-red-50 transition-colors shrink-0"
+                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-[#7B847D] hover:text-[#991B1B] hover:bg-red-50 transition-colors shrink-0"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>

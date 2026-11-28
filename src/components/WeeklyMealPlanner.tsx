@@ -6,7 +6,6 @@ import {
   Ban,
   CalendarDays,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   ClipboardCheck,
@@ -15,13 +14,17 @@ import {
   Heart,
   Plus,
   RefreshCw,
+  RotateCcw,
+  Search,
   ShoppingBasket,
   SlidersHorizontal,
   ThumbsDown,
   X,
 } from 'lucide-react';
-import { ALLERGEN_CATALOG, OFFLINE_CREA_FOODS } from '../data/italianFoods';
+import { OFFLINE_CREA_FOODS } from '../data/italianFoods';
 import { searchItalianFoods } from '../services/foodSearch';
+import { getProfileBadgeLabels } from '../services/nutriUtils';
+import { UndoToastBanner } from './UndoToastBanner';
 import {
   DEFAULT_WEEKLY_PLAN_PREFS,
   DISLIKED_FOOD_OPTIONS,
@@ -29,8 +32,11 @@ import {
   generateWeeklyMealPlan,
   getAlternativesForSlot,
   getPlanTemplateTitleById,
+  getWeeklyRecipeCatalogStats,
+  PROTEIN_CATEGORY_LABELS,
   type PlannedMealInstance,
   type PlanMealTemplate,
+  type ProteinCategory,
 } from '../services/weeklyPlanEngine';
 import {
   FOCUS_MODULES,
@@ -114,6 +120,15 @@ function getTodayMondayIndex(): number {
   return jsDay === 0 ? 6 : jsDay - 1;
 }
 
+type SwapQuickFilter = 'tutte' | 'preferite' | 'veloci' | 'dolci' | 'salate';
+
+function isSavoryLightTemplate(tpl: PlanMealTemplate): boolean {
+  const txt = `${tpl.title} ${tpl.ingredients.map((i) => i.name).join(' ')}`.toLowerCase();
+  return /uov|omelette|frittata|salmone|tonno|tacchino|bresaola|avocado|hummus|lupini|edamame|olive|cetriol|sedano|feta|caprese|tofu strapazzato|fagioli|salat|fesa/.test(
+    txt,
+  );
+}
+
 export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
   profile,
   energyProfile,
@@ -126,11 +141,17 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
   const [selectedDayIndex, setSelectedDayIndex] = useState<number>(() => getTodayMondayIndex());
   const [viewMode, setViewMode] = useState<PlannerViewMode>('giorno');
   const [swappingSlotKey, setSwappingSlotKey] = useState<string | null>(null);
+  const [swapSearchQuery, setSwapSearchQuery] = useState('');
+  const [swapIncludeAllCategories, setSwapIncludeAllCategories] = useState(false);
+  const [swapCategoryFilter, setSwapCategoryFilter] = useState<'all' | ProteinCategory>('all');
+  const [swapIncludeCrossLight, setSwapIncludeCrossLight] = useState(false);
+  const [swapQuickFilter, setSwapQuickFilter] = useState<SwapQuickFilter>('tutte');
   const [checkedShopping, setCheckedShopping] = useState<Record<string, boolean>>({});
   const [copiedList, setCopiedList] = useState(false);
   const [logToast, setLogToast] = useState<{ message: string; mealId: string } | null>(null);
   const [loggingSlotKey, setLoggingSlotKey] = useState<string | null>(null);
   const [showPrefsPanel, setShowPrefsPanel] = useState(false);
+  const [showLarnSummary, setShowLarnSummary] = useState(false);
   const [prefsPanelTab, setPrefsPanelTab] = useState<'preferiti' | 'sgraditi'>('preferiti');
   const [customFoodInput, setCustomFoodInput] = useState('');
   const [rotationNotice, setRotationNotice] = useState<string | null>(null);
@@ -161,6 +182,20 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
     }
   }, [overrides]);
 
+  useEffect(() => {
+    const handleErase = () => {
+      setPrefs(DEFAULT_WEEKLY_PLAN_PREFS);
+      setOverrides({});
+      setCheckedShopping({});
+      setSwappingSlotKey(null);
+      setTappedIngredient(null);
+      setPrefToast(null);
+      setLogToast(null);
+    };
+    window.addEventListener('nutrisenso:data-erased', handleErase);
+    return () => window.removeEventListener('nutrisenso:data-erased', handleErase);
+  }, []);
+
   const activeFocus = useMemo(
     () => getActiveFocusModules(profile, energyProfile),
     [profile, energyProfile],
@@ -178,11 +213,8 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
   );
 
   const activeAllergenLabels = useMemo(
-    () =>
-      profile.allergens.map(
-        (id) => ALLERGEN_CATALOG.find((a) => a.id === id)?.label || id,
-      ),
-    [profile.allergens],
+    () => getProfileBadgeLabels(profile).allergenLabels,
+    [profile],
   );
 
   const dislikedList = prefs.dislikedFoods ?? [];
@@ -219,6 +251,8 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
     });
   }, [customFoodInput]);
 
+  const catalogStats = useMemo(() => getWeeklyRecipeCatalogStats(), []);
+
   const plan = useMemo(
     () => generateWeeklyMealPlan(profile, energyProfile, prefs, overrides),
     [profile, energyProfile, prefs, overrides],
@@ -241,10 +275,19 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
     };
   }, [plan]);
 
+  const resetSwapFilters = () => {
+    setSwapSearchQuery('');
+    setSwapIncludeAllCategories(false);
+    setSwapCategoryFilter('all');
+    setSwapIncludeCrossLight(false);
+    setSwapQuickFilter('tutte');
+  };
+
   const handleRegenerateWeek = () => {
     const nextOffset = prefs.seedOffset + 1;
     setOverrides({});
     setSwappingSlotKey(null);
+    resetSwapFilters();
     setTappedIngredient(null);
     setPrefs((prev) => ({ ...prev, seedOffset: nextOffset }));
     setRotationNotice(`Rotazione aggiornata alla variante #${nextOffset + 1} (pranzi, cene e ricette ruotati).`);
@@ -420,9 +463,67 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
     }));
   };
 
-  const handleApplySwap = (slotKey: string, templateId: string) => {
+  const handleApplySwap = (slotKey: string, templateId: string, templateTitle?: string) => {
+    const prevOverrides = overrides;
     setOverrides((prev) => ({ ...prev, [slotKey]: templateId }));
     setSwappingSlotKey(null);
+    resetSwapFilters();
+    if (templateTitle) {
+      setPrefToast({
+        tone: 'favorite',
+        message: `Piatto aggiornato (${templateTitle}): rotazione e spesa ricalcolate.`,
+        undo: () => {
+          setOverrides(prevOverrides);
+          setPrefToast(null);
+        },
+      });
+    }
+  };
+
+  const handleSwapBetweenSlots = (
+    dayIndex: number,
+    slotAKey: string,
+    slotBKey: string,
+    description: string,
+  ) => {
+    const targetDay = plan.days[dayIndex];
+    const mealA = targetDay?.meals.find((m) => m.slotKey === slotAKey);
+    const mealB = targetDay?.meals.find((m) => m.slotKey === slotBKey);
+    if (!mealA || !mealB) return;
+
+    const prevOverrides = overrides;
+    setSwappingSlotKey(null);
+    resetSwapFilters();
+    setTappedIngredient(null);
+    setOverrides((prev) => ({
+      ...prev,
+      [slotAKey]: mealB.templateId,
+      [slotBKey]: mealA.templateId,
+    }));
+    setPrefToast({
+      tone: 'favorite',
+      message: `${description}: rotazione settimanale e spesa riadeguate in automatico.`,
+      undo: () => {
+        setOverrides(prevOverrides);
+        setPrefToast(null);
+      },
+    });
+  };
+
+  const handleResetOverrides = () => {
+    const prevOverrides = overrides;
+    setOverrides({});
+    setSwappingSlotKey(null);
+    resetSwapFilters();
+    setTappedIngredient(null);
+    setPrefToast({
+      tone: 'favorite',
+      message: 'Ripristinata la rotazione automatica LARN originale.',
+      undo: () => {
+        setOverrides(prevOverrides);
+        setPrefToast(null);
+      },
+    });
   };
 
   const handleLogPlannedMeal = async (meal: PlannedMealInstance) => {
@@ -487,14 +588,15 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
         <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
           <div className="space-y-1 max-w-2xl">
             <p className="text-xs font-medium text-[#1E6B4B]">
-              Linee Guida SINU-LARN · CREA 2018 · Rotazione bilanciata 7 giorni
+              Linee Guida SINU-LARN · CREA 2018 · {catalogStats.total} ricette bilanciate
             </p>
             <h2 className="text-xl sm:text-2xl font-semibold text-[#1F2922] tracking-tight">
               Piano alimentare settimanale personalizzato
             </h2>
             <p className="text-sm text-[#56645B] leading-relaxed">
-              Calibrato automaticamente sugli obiettivi e sugli allergeni del tuo Profilo. Puoi
-              rigenerare la rotazione, escludere alimenti sgraditi o cambiare un singolo piatto.
+              Calibrato automaticamente su obiettivi e allergeni del Profilo ({catalogStats.breakfasts}{' '}
+              colazioni, {catalogStats.snacks} spuntini, {catalogStats.mains} piatti principali). Puoi
+              scambiare pranzo e cena o colazione e spuntini e scegliere tra tutte le varianti compatibili.
             </p>
           </div>
 
@@ -561,6 +663,23 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
               className="min-h-[32px] min-w-[32px] inline-flex items-center justify-center rounded-lg hover:bg-white/60"
             >
               <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {plan.rebalanceNotice && (
+          <div
+            role="status"
+            className="rounded-xl border border-[#C8DFCE] bg-[#FAF7F2] px-3.5 py-2.5 text-xs text-[#1F2922] flex flex-wrap items-center justify-between gap-2.5"
+          >
+            <span className="font-medium text-[#1E6B4B]">{plan.rebalanceNotice}</span>
+            <button
+              type="button"
+              onClick={handleResetOverrides}
+              className="min-h-[34px] px-3 py-1 rounded-lg border border-[#DDD3C3] bg-white hover:bg-[#EFE8DC] text-xs font-semibold text-[#1F2922] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Ripristina rotazione base</span>
             </button>
           </div>
         )}
@@ -788,17 +907,29 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
               onSubmit={handleAddCustomFoodPref}
               className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1"
             >
-              <input
-                type="text"
-                value={customFoodInput}
-                onChange={(e) => setCustomFoodInput(e.target.value)}
-                placeholder={
-                  prefsPanelTab === 'preferiti'
-                    ? 'Cerca tra oltre 1.100 alimenti da preferire (es. carciofi, bulgur, lamponi, skyr…)'
-                    : 'Cerca tra oltre 1.100 alimenti da escludere (es. carote, farro, sgombro, melanzane…)'
-                }
-                className="flex-1 min-h-[44px] rounded-xl border border-[#DDD3C3] bg-[#FFFDF9] px-3.5 py-2 text-xs sm:text-sm text-[#1F2922] focus:outline-none focus:border-[#1E6B4B] focus:bg-white"
-              />
+              <div className="relative flex-1">
+                <input
+                  type="text"
+                  value={customFoodInput}
+                  onChange={(e) => setCustomFoodInput(e.target.value)}
+                  placeholder={
+                    prefsPanelTab === 'preferiti'
+                      ? 'Cerca tra oltre 1.100 alimenti da preferire (es. carciofi, bulgur, lamponi, skyr…)'
+                      : 'Cerca tra oltre 1.100 alimenti da escludere (es. carote, farro, sgombro, melanzane…)'
+                  }
+                  className="w-full min-h-[44px] rounded-xl border border-[#DDD3C3] bg-[#FFFDF9] pl-3.5 pr-9 py-2 text-xs sm:text-sm text-[#1F2922] focus:outline-none focus:border-[#1E6B4B] focus:bg-white"
+                />
+                {customFoodInput && (
+                  <button
+                    type="button"
+                    onClick={() => setCustomFoodInput('')}
+                    aria-label="Pulisci ricerca ingrediente"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-[#56645B] hover:text-[#1F2922]"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
               <button
                 type="submit"
                 disabled={!customFoodInput.trim()}
@@ -940,197 +1071,181 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
 
       {/* Instant Tap Preference Confirmation Toast with Undo */}
       {prefToast && (
-        <div
-          role="status"
-          className={`rounded-2xl border px-4 py-3 text-sm flex flex-wrap items-center justify-between gap-3 ${
-            prefToast.tone === 'favorite'
-              ? 'border-[#C8DFCE] bg-[#F2F8F3] text-[#1E6B4B]'
-              : 'border-[#E8CFC0] bg-[#FFF8F2] text-[#9A4216]'
-          }`}
-        >
-          <span className="flex items-center gap-2 font-medium min-w-0">
-            {prefToast.tone === 'favorite' ? (
-              <Heart className="w-4 h-4 fill-current shrink-0" />
-            ) : (
-              <Ban className="w-4 h-4 shrink-0" />
-            )}
-            <span className="truncate">{prefToast.message}</span>
-          </span>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={prefToast.undo}
-              className="min-h-[36px] px-3 rounded-lg border border-current/25 bg-white text-xs font-semibold text-[#1F2922] hover:bg-[#FAF7F2]"
-            >
-              Annulla
-            </button>
-            <button
-              type="button"
-              onClick={() => setPrefToast(null)}
-              aria-label="Chiudi conferma preferenza"
-              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg hover:bg-white/60"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
+        <UndoToastBanner
+          message={prefToast.message}
+          tone={prefToast.tone === 'favorite' ? 'favorite' : 'warning'}
+          onUndo={prefToast.undo}
+          onDismiss={() => setPrefToast(null)}
+          dismissAriaLabel="Chiudi conferma preferenza"
+        />
       )}
 
       {/* Confirmation Toast when logging a planned meal directly to Diario */}
       {logToast && (
-        <div
-          role="status"
-          className="rounded-2xl border border-[#C8DFCE] bg-[#F2F8F3] px-4 py-3 text-sm text-[#1E6B4B] flex flex-wrap items-center justify-between gap-3"
-        >
-          <span className="flex items-center gap-2 font-medium min-w-0">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span className="truncate">{logToast.message}</span>
-          </span>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                void onDeleteMeal(logToast.mealId);
-                setLogToast(null);
-              }}
-              className="min-h-[36px] px-3 rounded-lg border border-[#1E6B4B]/30 bg-white text-xs font-semibold text-[#1F2922] hover:bg-[#FAF7F2]"
-            >
-              Annulla
-            </button>
-            <button
-              type="button"
-              onClick={() => setLogToast(null)}
-              aria-label="Chiudi avviso"
-              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-[#1E6B4B] hover:bg-white/60"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
+        <UndoToastBanner
+          message={logToast.message}
+          tone="success"
+          onUndo={() => {
+            void onDeleteMeal(logToast.mealId);
+            setLogToast(null);
+          }}
+          onDismiss={() => setLogToast(null)}
+          dismissAriaLabel="Chiudi avviso"
+        />
       )}
 
-      {/* 2. Balanced Food Rotation Matrix + LARN Daily Averages (Desktop 2-Column Split) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        {/* Left: Balanced Weekly Food Rotation (CREA / LARN) */}
-        <section className="lg:col-span-7 bg-white rounded-3xl border border-[#E8DFD1] p-5 sm:p-6 flex flex-col justify-between space-y-4">
-          <div>
-            <h3 className="text-base font-semibold text-[#1F2922]">
-              Rotazione bilanciata degli alimenti nella settimana
-            </h3>
-            <p className="text-xs text-[#56645B] mt-0.5">
-              Frequenze sui 14 pasti principali (pranzi e cene) secondo CREA 2018 e SINU-LARN
-            </p>
+      {/* 2. Compact Collapsible LARN & Weekly Rotation Bar (Keeps Daily Meals Above the Fold) */}
+      <div className="bg-white rounded-2xl border border-[#E8DFD1] overflow-hidden">
+        <button
+          type="button"
+          aria-expanded={showLarnSummary}
+          onClick={() => setShowLarnSummary((prev) => !prev)}
+          className="w-full min-h-[48px] px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3 text-left hover:bg-[#FAF7F2] transition-colors"
+        >
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+            <span className="font-semibold text-[#1F2922]">Bilancio LARN & Rotazione 7 giorni</span>
+            <span className="font-mono tabular-nums text-[#C4652D] font-semibold">
+              ~{plan.avgDailyKcal} kcal/dì
+            </span>
+            <span className="text-[#56645B] font-mono tabular-nums">
+              CHO {larnMacroShares.carbsPct}% · Prot {larnMacroShares.proteinPct}% · Grassi{' '}
+              {larnMacroShares.fatPct}% · Fibre {plan.avgDailyFiber}g
+            </span>
           </div>
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1E6B4B] whitespace-nowrap shrink-0">
+            <span>{showLarnSummary ? 'Nascondi dettagli' : 'Mostra dettagli'}</span>
+            {showLarnSummary ? (
+              <ChevronUp className="w-4 h-4" />
+            ) : (
+              <ChevronDown className="w-4 h-4" />
+            )}
+          </span>
+        </button>
 
-          <div className="divide-y divide-[#EFE8DC]">
-            {plan.rotationSummary.map((item) => {
-              const barPct = Math.min(
-                100,
-                item.id === 'verdure'
-                  ? 100
-                  : item.id === 'carne_rossa'
-                    ? Math.round((item.actualCount / 2) * 100)
-                    : Math.round((item.actualCount / 6) * 100),
-              );
-              return (
-                <div key={item.id} className="py-3 first:pt-1 last:pb-1 space-y-1.5">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
-                    <span className="font-semibold text-[#1F2922]">{item.label}</span>
-                    <div className="flex items-center gap-2 text-[#56645B]">
-                      <span className="font-mono tabular-nums font-semibold text-[#1F2922]">
-                        {item.id === 'verdure'
-                          ? `${item.actualCount}/14`
-                          : `${item.actualCount} ${item.actualCount === 1 ? 'volta' : 'volte'}`}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>Obiettivo: {item.targetText}</span>
-                      <span aria-hidden="true">·</span>
-                      <span
-                        className={
-                          item.met ? 'font-semibold text-[#1E6B4B]' : 'font-semibold text-[#B45309]'
-                        }
-                      >
-                        {item.met ? 'In linea' : 'Da rivedere'}
-                      </span>
+        {showLarnSummary && (
+          <div className="border-t border-[#EFE8DC] p-5 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Left: Balanced Weekly Food Rotation (CREA / LARN) */}
+            <div className="lg:col-span-7 space-y-4">
+              <div>
+                <h3 className="text-base font-semibold text-[#1F2922]">
+                  Rotazione bilanciata degli alimenti nella settimana
+                </h3>
+                <p className="text-xs text-[#56645B] mt-0.5">
+                  Frequenze sui 14 pasti principali (pranzi e cene) secondo CREA 2018 e SINU-LARN
+                </p>
+              </div>
+
+              <div className="divide-y divide-[#EFE8DC]">
+                {plan.rotationSummary.map((item) => {
+                  const barPct = Math.min(
+                    100,
+                    item.id === 'verdure'
+                      ? 100
+                      : item.id === 'carne_rossa'
+                        ? Math.round((item.actualCount / 2) * 100)
+                        : Math.round((item.actualCount / 6) * 100),
+                  );
+                  return (
+                    <div key={item.id} className="py-3 first:pt-1 last:pb-1 space-y-1.5">
+                      <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+                        <span className="font-semibold text-[#1F2922]">{item.label}</span>
+                        <div className="flex items-center gap-2 text-[#56645B]">
+                          <span className="font-mono tabular-nums font-semibold text-[#1F2922]">
+                            {item.id === 'verdure'
+                              ? `${item.actualCount}/14`
+                              : `${item.actualCount} ${item.actualCount === 1 ? 'volta' : 'volte'}`}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>Obiettivo: {item.targetText}</span>
+                          <span aria-hidden="true">·</span>
+                          <span
+                            className={
+                              item.met ? 'font-semibold text-[#1E6B4B]' : 'font-semibold text-[#B45309]'
+                            }
+                          >
+                            {item.met ? 'In linea' : 'Da rivedere'}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="h-2 w-full rounded-full bg-[#F2ECE1] overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            item.met ? 'bg-[#1E6B4B]' : 'bg-[#C4652D]'
+                          }`}
+                          style={{ width: `${Math.max(item.actualCount > 0 ? 12 : 4, barPct)}%` }}
+                        />
+                      </div>
                     </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Right: LARN Macronutrient & Fiber Summary + Personal Principles */}
+            <div className="lg:col-span-5 lg:border-l lg:border-[#EFE8DC] lg:pl-6 space-y-5">
+              <div className="space-y-3">
+                <div>
+                  <h3 className="text-base font-semibold text-[#1F2922]">
+                    Ripartizione media giornaliera (LARN)
+                  </h3>
+                  <p className="text-xs text-[#56645B] mt-0.5">
+                    Media calcolata sui 7 giorni del piano generato
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <div className="rounded-2xl bg-[#FFFBF3] p-3">
+                    <p className="text-xs text-[#6B5A45]">Energia media</p>
+                    <p className="text-lg font-semibold font-mono tabular-nums text-[#C4652D] mt-0.5">
+                      ~{plan.avgDailyKcal} kcal
+                    </p>
                   </div>
-                  <div className="h-2 w-full rounded-full bg-[#F2ECE1] overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all ${
-                        item.met ? 'bg-[#1E6B4B]' : 'bg-[#C4652D]'
-                      }`}
-                      style={{ width: `${Math.max(item.actualCount > 0 ? 12 : 4, barPct)}%` }}
-                    />
+                  <div className="rounded-2xl bg-[#F4F8F4] p-3">
+                    <p className="text-xs text-[#4F6256]">Fibre (LARN ≥ 25g)</p>
+                    <p className="text-lg font-semibold font-mono tabular-nums text-[#1E6B4B] mt-0.5">
+                      {plan.avgDailyFiber} g
+                    </p>
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        </section>
 
-        {/* Right: LARN Macronutrient & Fiber Summary + Personal Principles */}
-        <section className="lg:col-span-5 bg-white rounded-3xl border border-[#E8DFD1] p-5 sm:p-6 flex flex-col justify-between space-y-5">
-          <div className="space-y-3">
-            <div>
-              <h3 className="text-base font-semibold text-[#1F2922]">
-                Ripartizione media giornaliera (LARN)
-              </h3>
-              <p className="text-xs text-[#56645B] mt-0.5">
-                Media calcolata sui 7 giorni del piano generato
-              </p>
-            </div>
+                <div className="divide-y divide-[#EFE8DC] text-xs pt-1">
+                  <div className="py-2 flex items-center justify-between gap-2">
+                    <span className="text-[#4A5B50]">Carboidrati (LARN 45–60%)</span>
+                    <span className="font-mono tabular-nums font-semibold text-[#1F2922]">
+                      {plan.avgDailyCarbs} g · {larnMacroShares.carbsPct}%
+                    </span>
+                  </div>
+                  <div className="py-2 flex items-center justify-between gap-2">
+                    <span className="text-[#4A5B50]">Proteine (LARN 15–20%)</span>
+                    <span className="font-mono tabular-nums font-semibold text-[#1F2922]">
+                      {plan.avgDailyProtein} g · {larnMacroShares.proteinPct}%
+                    </span>
+                  </div>
+                  <div className="py-2 flex items-center justify-between gap-2">
+                    <span className="text-[#4A5B50]">Grassi buoni (LARN 20–35%)</span>
+                    <span className="font-mono tabular-nums font-semibold text-[#1F2922]">
+                      {larnMacroShares.avgFat} g · {larnMacroShares.fatPct}%
+                    </span>
+                  </div>
+                </div>
+              </div>
 
-            <div className="grid grid-cols-2 gap-3 pt-1">
-              <div className="rounded-2xl bg-[#FFFBF3] p-3">
-                <p className="text-xs text-[#6B5A45]">Energia media</p>
-                <p className="text-lg font-semibold font-mono tabular-nums text-[#C4652D] mt-0.5">
-                  ~{plan.avgDailyKcal} kcal
-                </p>
-              </div>
-              <div className="rounded-2xl bg-[#F4F8F4] p-3">
-                <p className="text-xs text-[#4F6256]">Fibre (LARN ≥ 25g)</p>
-                <p className="text-lg font-semibold font-mono tabular-nums text-[#1E6B4B] mt-0.5">
-                  {plan.avgDailyFiber} g
-                </p>
-              </div>
-            </div>
-
-            <div className="divide-y divide-[#EFE8DC] text-xs pt-1">
-              <div className="py-2 flex items-center justify-between gap-2">
-                <span className="text-[#4A5B50]">Carboidrati (LARN 45–60%)</span>
-                <span className="font-mono tabular-nums font-semibold text-[#1F2922]">
-                  {plan.avgDailyCarbs} g · {larnMacroShares.carbsPct}%
-                </span>
-              </div>
-              <div className="py-2 flex items-center justify-between gap-2">
-                <span className="text-[#4A5B50]">Proteine (LARN 15–20%)</span>
-                <span className="font-mono tabular-nums font-semibold text-[#1F2922]">
-                  {plan.avgDailyProtein} g · {larnMacroShares.proteinPct}%
-                </span>
-              </div>
-              <div className="py-2 flex items-center justify-between gap-2">
-                <span className="text-[#4A5B50]">Grassi buoni (LARN 20–35%)</span>
-                <span className="font-mono tabular-nums font-semibold text-[#1F2922]">
-                  {larnMacroShares.avgFat} g · {larnMacroShares.fatPct}%
-                </span>
+              <div className="pt-3 border-t border-[#EFE8DC] space-y-2">
+                <p className="text-xs font-semibold text-[#1F2922]">Criteri applicati al tuo piano</p>
+                <ul className="space-y-1.5 text-xs text-[#4A5B50] leading-relaxed">
+                  {plan.personalPrinciples.map((principle, idx) => (
+                    <li key={idx} className="flex items-start gap-2">
+                      <span className="text-[#1E6B4B] font-semibold mt-0.5" aria-hidden="true">
+                        ·
+                      </span>
+                      <span>{principle}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
             </div>
           </div>
-
-          <div className="pt-3 border-t border-[#EFE8DC] space-y-2">
-            <p className="text-xs font-semibold text-[#1F2922]">Criteri applicati al tuo piano</p>
-            <ul className="space-y-1.5 text-xs text-[#4A5B50] leading-relaxed">
-              {plan.personalPrinciples.map((principle, idx) => (
-                <li key={idx} className="flex items-start gap-2">
-                  <span className="text-[#1E6B4B] font-semibold mt-0.5" aria-hidden="true">
-                    ·
-                  </span>
-                  <span>{principle}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </section>
+        )}
       </div>
 
       {/* 3. Interactive View Mode Bar (Day / Full 7-Day Matrix / Shopping List) */}
@@ -1139,7 +1254,7 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
           <button
             type="button"
             onClick={() => setViewMode('giorno')}
-            className={`min-h-[42px] px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+            className={`min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
               viewMode === 'giorno'
                 ? 'bg-white text-[#1F2922] shadow-xs'
                 : 'text-[#56645B] hover:text-[#1F2922]'
@@ -1151,7 +1266,7 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
           <button
             type="button"
             onClick={() => setViewMode('settimana')}
-            className={`min-h-[42px] px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+            className={`min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
               viewMode === 'settimana'
                 ? 'bg-white text-[#1F2922] shadow-xs'
                 : 'text-[#56645B] hover:text-[#1F2922]'
@@ -1163,7 +1278,7 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
           <button
             type="button"
             onClick={() => setViewMode('spesa')}
-            className={`min-h-[42px] px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+            className={`min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
               viewMode === 'spesa'
                 ? 'bg-white text-[#1F2922] shadow-xs'
                 : 'text-[#56645B] hover:text-[#1F2922]'
@@ -1193,6 +1308,7 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
                   onClick={() => {
                     setSelectedDayIndex(day.dayIndex);
                     setSwappingSlotKey(null);
+                    resetSwapFilters();
                   }}
                   className={`min-h-[52px] rounded-2xl border px-2 py-2 flex flex-col items-center justify-center transition-colors ${
                     isSelected
@@ -1244,14 +1360,57 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
             {activeDay.meals.map((meal) => {
               const isSwapping = swappingSlotKey === meal.slotKey;
               const isDishFavorite = favoriteTemplateSet.has(meal.templateId);
-              const alternatives: PlanMealTemplate[] = isSwapping
+              const isMainSlot = meal.slot === 'pranzo' || meal.slot === 'cena';
+              const rawAlternatives: PlanMealTemplate[] = isSwapping
                 ? getAlternativesForSlot(
                     meal.slot,
                     meal.templateId,
                     profile,
                     prefs,
                     meal.proteinCategory,
-                  ).slice(0, 4)
+                    {
+                      includeAllCategories: isMainSlot && swapIncludeAllCategories,
+                      includeCrossSlotLight: !isMainSlot && swapIncludeCrossLight,
+                    },
+                  )
+                : [];
+              const swapQueryNorm = swapSearchQuery.trim().toLowerCase();
+              const alternatives = isSwapping
+                ? rawAlternatives.filter((alt) => {
+                    if (
+                      isMainSlot &&
+                      swapIncludeAllCategories &&
+                      swapCategoryFilter !== 'all' &&
+                      alt.proteinCategory !== swapCategoryFilter
+                    ) {
+                      return false;
+                    }
+                    if (swapQueryNorm) {
+                      const matchesSearch =
+                        alt.title.toLowerCase().includes(swapQueryNorm) ||
+                        alt.ingredients.some((ing) =>
+                          ing.name.toLowerCase().includes(swapQueryNorm),
+                        );
+                      if (!matchesSearch) return false;
+                    }
+                    if (swapQuickFilter === 'preferite') {
+                      const isFavDish =
+                        favoriteTemplateSet.has(alt.id) ||
+                        alt.ingredients.some((ing) =>
+                          extractIngredientPreferences(ing.name).some((p) =>
+                            favoriteFoodSet.has(p.id),
+                          ),
+                        );
+                      if (!isFavDish) return false;
+                    } else if (swapQuickFilter === 'veloci') {
+                      if (alt.prepMinutes > (isMainSlot ? 15 : 5)) return false;
+                    } else if (swapQuickFilter === 'dolci' && !isMainSlot) {
+                      if (isSavoryLightTemplate(alt)) return false;
+                    } else if (swapQuickFilter === 'salate' && !isMainSlot) {
+                      if (!isSavoryLightTemplate(alt)) return false;
+                    }
+                    return true;
+                  })
                 : [];
               const activeTappedIng =
                 tappedIngredient && tappedIngredient.slotKey === meal.slotKey
@@ -1291,7 +1450,7 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
                           }
                           aria-pressed={isDishFavorite}
                           title={isDishFavorite ? 'Piatto preferito' : 'Segna piatto preferito'}
-                          className={`min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl transition-colors ${
+                          className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl transition-colors ${
                             isDishFavorite
                               ? 'bg-[#F2F8F4] text-[#1E6B4B]'
                               : 'text-[#7A8A80] hover:text-[#1E6B4B] hover:bg-[#F2F8F4]'
@@ -1306,7 +1465,7 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
                           onClick={() => handleDislikeDish(meal)}
                           aria-label={`Non mi piace ${meal.title}: sostituisci piatto`}
                           title="Non mi piace: sostituisci questo piatto"
-                          className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#7A8A80] hover:text-[#C4652D] hover:bg-[#FFF8F2] transition-colors"
+                          className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#7A8A80] hover:text-[#C4652D] hover:bg-[#FFF8F2] transition-colors"
                         >
                           <ThumbsDown className="w-4 h-4" />
                         </button>
@@ -1338,7 +1497,7 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
                               )
                             }
                             title={`Tocca per segnare «${prefItems.map((p) => p.label).join(' / ')}» come preferito o da sostituire nel piatto`}
-                            className={`min-h-[30px] px-2.5 py-1 rounded-lg border text-[11px] leading-tight inline-flex items-center gap-1 transition-colors ${
+                            className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] leading-tight inline-flex items-center gap-1 transition-colors ${
                               isSelected
                                 ? 'border-[#1F2922] bg-[#1F2922] text-white font-semibold'
                                 : isIngFav
@@ -1468,24 +1627,139 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
                     {meal.clinicalNote}
                   </p>
 
-                  {/* Action Row: Swap Recipe / Log to Today's Diary */}
+                  {/* Action Row: Swap Recipe / Cross-Slot Swap / Log to Today's Diary */}
                   <div className="pt-2 border-t border-[#EFE8DC] flex flex-wrap items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSwappingSlotKey((prev) => (prev === meal.slotKey ? null : meal.slotKey))
-                      }
-                      className="min-h-[42px] px-3 py-1.5 rounded-xl border border-[#DDD3C3] bg-[#FAF7F2] hover:bg-[#EFE8DC] text-xs font-semibold text-[#1F2922] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                    >
-                      <ArrowLeftRight className="w-3.5 h-3.5 text-[#56645B]" />
-                      <span>{isSwapping ? 'Chiudi alternative' : 'Cambia piatto'}</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          resetSwapFilters();
+                          setSwappingSlotKey((prev) => (prev === meal.slotKey ? null : meal.slotKey));
+                        }}
+                        className="min-h-[44px] px-3 py-1.5 rounded-xl border border-[#DDD3C3] bg-[#FAF7F2] hover:bg-[#EFE8DC] text-xs font-semibold text-[#1F2922] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                      >
+                        <ArrowLeftRight className="w-3.5 h-3.5 text-[#56645B]" />
+                        <span>{isSwapping ? 'Chiudi varianti' : 'Cambia piatto'}</span>
+                      </button>
+
+                      {meal.slot === 'pranzo' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSwapBetweenSlots(
+                              activeDay.dayIndex,
+                              `${activeDay.dayIndex}-pranzo`,
+                              `${activeDay.dayIndex}-cena`,
+                              `${activeDay.dayName}: scambiati Pranzo e Cena`,
+                            )
+                          }
+                          title="Inverti Pranzo e Cena di oggi e riadatta il piano"
+                          className="min-h-[44px] px-2.5 py-1.5 rounded-xl border border-[#DDD3C3] bg-white hover:bg-[#F5EFE5] text-xs font-medium text-[#4A5B50] hover:text-[#1F2922] inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                        >
+                          <ArrowLeftRight className="w-3 h-3 text-[#C4652D]" />
+                          <span>Con Cena</span>
+                        </button>
+                      )}
+
+                      {meal.slot === 'cena' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSwapBetweenSlots(
+                              activeDay.dayIndex,
+                              `${activeDay.dayIndex}-cena`,
+                              `${activeDay.dayIndex}-pranzo`,
+                              `${activeDay.dayName}: scambiati Cena e Pranzo`,
+                            )
+                          }
+                          title="Inverti Cena e Pranzo di oggi e riadatta il piano"
+                          className="min-h-[44px] px-2.5 py-1.5 rounded-xl border border-[#DDD3C3] bg-white hover:bg-[#F5EFE5] text-xs font-medium text-[#4A5B50] hover:text-[#1F2922] inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                        >
+                          <ArrowLeftRight className="w-3 h-3 text-[#1E6B4B]" />
+                          <span>Con Pranzo</span>
+                        </button>
+                      )}
+
+                      {meal.slot === 'colazione' &&
+                        (prefs.snackCadence === 'due_spuntini' ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleSwapBetweenSlots(
+                                  activeDay.dayIndex,
+                                  `${activeDay.dayIndex}-colazione`,
+                                  `${activeDay.dayIndex}-spuntino_mattina`,
+                                  `${activeDay.dayName}: scambiate Colazione e Spuntino mattina`,
+                                )
+                              }
+                              title="Scambia Colazione con lo Spuntino di metà mattina"
+                              className="min-h-[44px] px-2.5 py-1.5 rounded-xl border border-[#DDD3C3] bg-white hover:bg-[#F5EFE5] text-xs font-medium text-[#4A5B50] hover:text-[#1F2922] inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                            >
+                              <ArrowLeftRight className="w-3 h-3 text-[#56645B]" />
+                              <span>Con sp. mattina</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleSwapBetweenSlots(
+                                  activeDay.dayIndex,
+                                  `${activeDay.dayIndex}-colazione`,
+                                  `${activeDay.dayIndex}-merenda`,
+                                  `${activeDay.dayName}: scambiate Colazione e Merenda`,
+                                )
+                              }
+                              title="Scambia Colazione con la Merenda pomeridiana"
+                              className="min-h-[44px] px-2.5 py-1.5 rounded-xl border border-[#DDD3C3] bg-white hover:bg-[#F5EFE5] text-xs font-medium text-[#4A5B50] hover:text-[#1F2922] inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                            >
+                              <ArrowLeftRight className="w-3 h-3 text-[#56645B]" />
+                              <span>Con Merenda</span>
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSwapBetweenSlots(
+                                activeDay.dayIndex,
+                                `${activeDay.dayIndex}-colazione`,
+                                `${activeDay.dayIndex}-merenda`,
+                                `${activeDay.dayName}: scambiate Colazione e Spuntino`,
+                              )
+                            }
+                            title="Scambia Colazione con lo Spuntino"
+                            className="min-h-[44px] px-2.5 py-1.5 rounded-xl border border-[#DDD3C3] bg-white hover:bg-[#F5EFE5] text-xs font-medium text-[#4A5B50] hover:text-[#1F2922] inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                          >
+                            <ArrowLeftRight className="w-3 h-3 text-[#56645B]" />
+                            <span>Con Spuntino</span>
+                          </button>
+                        ))}
+
+                      {meal.slot === 'spuntino' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSwapBetweenSlots(
+                              activeDay.dayIndex,
+                              meal.slotKey,
+                              `${activeDay.dayIndex}-colazione`,
+                              `${activeDay.dayName}: scambiati ${meal.slotLabel} e Colazione`,
+                            )
+                          }
+                          title={`Scambia ${meal.slotLabel} con Colazione`}
+                          className="min-h-[44px] px-2.5 py-1.5 rounded-xl border border-[#DDD3C3] bg-white hover:bg-[#F5EFE5] text-xs font-medium text-[#4A5B50] hover:text-[#1F2922] inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                        >
+                          <ArrowLeftRight className="w-3 h-3 text-[#56645B]" />
+                          <span>Con Colazione</span>
+                        </button>
+                      )}
+                    </div>
 
                     <button
                       type="button"
                       disabled={loggingSlotKey === meal.slotKey}
                       onClick={() => void handleLogPlannedMeal(meal)}
-                      className="min-h-[42px] px-3.5 py-1.5 rounded-xl bg-[#1E6B4B] hover:bg-[#17553B] text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap disabled:opacity-60"
+                      className="min-h-[44px] px-3.5 py-1.5 rounded-xl bg-[#1E6B4B] hover:bg-[#17553B] text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap disabled:opacity-60"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>
@@ -1494,35 +1768,192 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
                     </button>
                   </div>
 
-                  {/* Inline Swap Selector preserving weekly LARN protein category */}
+                  {/* Full Alternative Recipe Browser with Search, Category & Quick Filters */}
                   {isSwapping && (
-                    <div className="pt-2 border-t border-[#EFE8DC] space-y-2">
-                      <p className="text-xs font-medium text-[#56645B]">
-                        Alternative compatibili (mantengono invariata la rotazione LARN):
-                      </p>
+                    <div className="pt-3 border-t border-[#EFE8DC] space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-semibold text-[#1F2922]">
+                          Varianti disponibili:{' '}
+                          <span className="font-mono text-[#1E6B4B]">
+                            {alternatives.length}
+                            {alternatives.length !== rawAlternatives.length
+                              ? ` / ${rawAlternatives.length}`
+                              : ''}
+                          </span>
+                        </p>
+                        {isMainSlot ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSwapIncludeAllCategories((prev) => !prev);
+                              setSwapCategoryFilter('all');
+                            }}
+                            className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${
+                              swapIncludeAllCategories
+                                ? 'border-[#1E6B4B] bg-[#1E6B4B] text-white'
+                                : 'border-[#DDD3C3] bg-[#FAF7F2] text-[#1F2922] hover:bg-[#EFE8DC]'
+                            }`}
+                          >
+                            {swapIncludeAllCategories
+                              ? 'Tutte le categorie (attivo)'
+                              : 'Mostra tutte le categorie proteiche'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setSwapIncludeCrossLight((prev) => !prev)}
+                            className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${
+                              swapIncludeCrossLight
+                                ? 'border-[#1E6B4B] bg-[#1E6B4B] text-white'
+                                : 'border-[#DDD3C3] bg-[#FAF7F2] text-[#1F2922] hover:bg-[#EFE8DC]'
+                            }`}
+                          >
+                            {swapIncludeCrossLight
+                              ? meal.slot === 'colazione'
+                                ? 'Colazioni + Spuntini (attivo)'
+                                : 'Spuntini + Colazioni (attivo)'
+                              : meal.slot === 'colazione'
+                                ? 'Includi anche spuntini'
+                                : 'Includi anche colazioni'}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-[#7A8A80] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={swapSearchQuery}
+                          onChange={(e) => setSwapSearchQuery(e.target.value)}
+                          placeholder="Cerca ricetta o ingrediente (es. salmone, ceci, avocado, avena…)"
+                          className="w-full min-h-[40px] rounded-xl border border-[#DDD3C3] bg-[#FFFDF9] pl-8 pr-8 py-1.5 text-xs text-[#1F2922] focus:outline-none focus:border-[#1E6B4B] focus:bg-white"
+                        />
+                        {swapSearchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setSwapSearchQuery('')}
+                            aria-label="Pulisci filtro varianti"
+                            className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[#56645B] hover:text-[#1F2922]"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { id: 'tutte', label: 'Tutte' },
+                            { id: 'preferite', label: 'Preferite' },
+                            { id: 'veloci', label: isMainSlot ? 'Veloci (≤15 min)' : 'Veloci (≤5 min)' },
+                            ...(!isMainSlot
+                              ? [
+                                  { id: 'dolci', label: 'Dolci' },
+                                  { id: 'salate', label: 'Salate' },
+                                ]
+                              : []),
+                          ] as Array<{ id: SwapQuickFilter; label: string }>
+                        ).map((flt) => (
+                          <button
+                            key={flt.id}
+                            type="button"
+                            onClick={() => setSwapQuickFilter(flt.id)}
+                            className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+                              swapQuickFilter === flt.id
+                                ? 'border-[#1F2922] bg-[#1F2922] text-white font-semibold'
+                                : 'border-[#E8DFD1] bg-[#FAF7F2] text-[#4A5B50] hover:bg-[#EFE8DC]'
+                            }`}
+                          >
+                            {flt.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {isMainSlot && swapIncludeAllCategories && (
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {(
+                              [
+                                { id: 'all', label: 'Tutte le proteine' },
+                                { id: 'pesce', label: 'Pesce' },
+                                { id: 'legumi', label: 'Legumi' },
+                                { id: 'carne_bianca', label: 'Carne bianca' },
+                                { id: 'uova', label: 'Uova' },
+                                { id: 'latticini', label: 'Latticini' },
+                                { id: 'vegetale', label: 'Vegetale' },
+                              ] as Array<{ id: 'all' | ProteinCategory; label: string }>
+                            ).map((catOpt) => (
+                              <button
+                                key={catOpt.id}
+                                type="button"
+                                onClick={() => setSwapCategoryFilter(catOpt.id)}
+                                className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+                                  swapCategoryFilter === catOpt.id
+                                    ? 'border-[#1E6B4B] bg-[#F2F8F4] text-[#1E6B4B] font-semibold'
+                                    : 'border-[#E8DFD1] bg-white text-[#56645B] hover:bg-[#FAF7F2]'
+                                }`}
+                              >
+                                {catOpt.label}
+                              </button>
+                            ))}
+                          </div>
+                          <p className="text-[11px] text-[#1E6B4B] leading-snug">
+                            Se scegli una categoria proteica diversa, il resto della settimana si
+                            riequilibra automaticamente per rispettare la rotazione LARN.
+                          </p>
+                        </div>
+                      )}
+
                       {alternatives.length === 0 ? (
-                        <p className="text-xs text-[#6B7C71]">
-                          Nessun’altra ricetta in questa categoria per gli allergeni o le esclusioni attuali.
+                        <p className="text-xs text-[#6B7C71] py-2">
+                          Nessuna ricetta trovata con questi filtri. Prova a rimuovere il filtro attivo o
+                          includere tutte le categorie.
                         </p>
                       ) : (
-                        <div className="space-y-1.5">
+                        <div className="max-h-[320px] overflow-y-auto pr-1 space-y-1.5">
                           {alternatives.map((alt) => {
                             const altIsFav = favoriteTemplateSet.has(alt.id);
+                            const altKcal = Math.round(alt.baseKcal * plan.scaleFactor);
+                            const changesCategory =
+                              isMainSlot &&
+                              alt.proteinCategory &&
+                              meal.proteinCategory &&
+                              alt.proteinCategory !== meal.proteinCategory;
                             return (
                               <button
                                 key={alt.id}
                                 type="button"
-                                onClick={() => handleApplySwap(meal.slotKey, alt.id)}
-                                className="w-full min-h-[44px] text-left rounded-xl border border-[#E8DFD1] bg-[#FFFDF9] hover:border-[#1E6B4B] hover:bg-[#F2F8F4] px-3 py-2 transition-colors flex items-center justify-between gap-2"
+                                onClick={() => handleApplySwap(meal.slotKey, alt.id, alt.title)}
+                                className="w-full min-h-[48px] text-left rounded-xl border border-[#E8DFD1] bg-[#FFFDF9] hover:border-[#1E6B4B] hover:bg-[#F2F8F4] px-3 py-2 transition-colors flex items-center justify-between gap-2.5"
                               >
-                                <span className="text-xs font-medium text-[#1F2922] leading-snug flex items-center gap-1.5">
-                                  {altIsFav && (
-                                    <Heart className="w-3 h-3 fill-[#1E6B4B] text-[#1E6B4B] shrink-0" />
-                                  )}
-                                  <span>{alt.title}</span>
-                                </span>
-                                <span className="text-[11px] font-mono tabular-nums text-[#56645B] whitespace-nowrap shrink-0">
-                                  {alt.prepMinutes} min
+                                <div className="min-w-0 space-y-0.5">
+                                  <span className="text-xs font-semibold text-[#1F2922] leading-snug flex items-center gap-1.5">
+                                    {altIsFav && (
+                                      <Heart className="w-3 h-3 fill-[#1E6B4B] text-[#1E6B4B] shrink-0" />
+                                    )}
+                                    <span className="line-clamp-2">{alt.title}</span>
+                                  </span>
+                                  <span className="text-[11px] text-[#56645B] flex flex-wrap items-center gap-x-1.5 font-mono tabular-nums">
+                                    {alt.proteinCategory && (
+                                      <span className="font-sans font-medium text-[#384A3F]">
+                                        {PROTEIN_CATEGORY_LABELS[alt.proteinCategory]} ·
+                                      </span>
+                                    )}
+                                    <span>{altKcal} kcal</span>
+                                    <span>·</span>
+                                    <span>{alt.prepMinutes} min</span>
+                                    {changesCategory && (
+                                      <>
+                                        <span>·</span>
+                                        <span className="font-sans font-medium text-[#1E6B4B]">
+                                          Riequilibra settimana
+                                        </span>
+                                      </>
+                                    )}
+                                  </span>
+                                </div>
+                                <span className="text-[11px] font-semibold text-[#1E6B4B] shrink-0">
+                                  Scegli
                                 </span>
                               </button>
                             );
@@ -1603,16 +2034,33 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
                   })}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedDayIndex(day.dayIndex);
-                    setViewMode('giorno');
-                  }}
-                  className="min-h-[40px] w-full rounded-xl border border-[#E8DFD1] bg-[#FAF7F2] hover:bg-[#EFE8DC] text-xs font-semibold text-[#1F2922] transition-colors"
-                >
-                  Apri dettagli
-                </button>
+                <div className="space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleSwapBetweenSlots(
+                        day.dayIndex,
+                        `${day.dayIndex}-pranzo`,
+                        `${day.dayIndex}-cena`,
+                        `${day.dayName}: scambiati Pranzo e Cena`,
+                      )
+                    }
+                    className="min-h-[38px] w-full rounded-xl border border-[#DDD3C3] bg-white hover:bg-[#F5EFE5] text-[11px] font-medium text-[#4A5B50] inline-flex items-center justify-center gap-1 transition-colors"
+                  >
+                    <ArrowLeftRight className="w-3 h-3" />
+                    <span>Pranzo ↔ Cena</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedDayIndex(day.dayIndex);
+                      setViewMode('giorno');
+                    }}
+                    className="min-h-[44px] w-full rounded-xl border border-[#E8DFD1] bg-[#FAF7F2] hover:bg-[#EFE8DC] text-xs font-semibold text-[#1F2922] transition-colors"
+                  >
+                    Apri dettagli
+                  </button>
+                </div>
               </div>
             );
           })}

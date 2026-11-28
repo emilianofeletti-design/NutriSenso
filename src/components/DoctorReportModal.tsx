@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { FileText, Printer, X } from 'lucide-react';
-import { ALLERGEN_CATALOG, HEALTH_CONDITIONS } from '../data/italianFoods';
 import { calculateEnergyEstimate, resolveMealKcal } from '../services/energyCalculator';
+import { getProfileBadgeLabels, toLocalDateKey } from '../services/nutriUtils';
 import { getProfileCapabilities } from '../services/profileCapabilities';
 import { classifyBloodPressure } from './BloodPressureTracker';
 import type {
@@ -64,10 +64,21 @@ export const DoctorReportModal: React.FC<DoctorReportModalProps> = ({
 
   const cutoffMs = useMemo(() => Date.now() - daysRange * 24 * 3600 * 1000, [daysRange]);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   const filteredBp = useMemo(
     () =>
       [...bloodPressureReadings]
-        .filter((r) => new Date(r.recordedAt).getTime() >= cutoffMs)
+        .filter((r) => {
+          const t = new Date(r.recordedAt).getTime();
+          return !Number.isNaN(t) && t >= cutoffMs;
+        })
         .sort((a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime()),
     [bloodPressureReadings, cutoffMs],
   );
@@ -75,7 +86,10 @@ export const DoctorReportModal: React.FC<DoctorReportModalProps> = ({
   const filteredGlucose = useMemo(
     () =>
       [...glucoseReadings]
-        .filter((r) => new Date(r.recordedAt).getTime() >= cutoffMs)
+        .filter((r) => {
+          const t = new Date(r.recordedAt).getTime();
+          return !Number.isNaN(t) && t >= cutoffMs;
+        })
         .sort((a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime()),
     [glucoseReadings, cutoffMs],
   );
@@ -83,7 +97,10 @@ export const DoctorReportModal: React.FC<DoctorReportModalProps> = ({
   const filteredMeals = useMemo(
     () =>
       [...meals]
-        .filter((m) => new Date(m.eatenAt).getTime() >= cutoffMs)
+        .filter((m) => {
+          const t = new Date(m.eatenAt).getTime();
+          return !Number.isNaN(t) && t >= cutoffMs;
+        })
         .sort((a, b) => new Date(b.eatenAt).getTime() - new Date(a.eatenAt).getTime()),
     [meals, cutoffMs],
   );
@@ -143,7 +160,7 @@ export const DoctorReportModal: React.FC<DoctorReportModalProps> = ({
   const mealSummary = useMemo(() => {
     if (filteredMeals.length === 0) return null;
     const distinctDays = new Set(
-      filteredMeals.map((m) => new Date(m.eatenAt).toDateString()),
+      filteredMeals.map((m) => toLocalDateKey(new Date(m.eatenAt))),
     ).size;
     const freshPct = Math.round(
       (filteredMeals.filter((m) => m.novaGroup <= 2).length / filteredMeals.length) * 100,
@@ -164,12 +181,14 @@ export const DoctorReportModal: React.FC<DoctorReportModalProps> = ({
     };
   }, [filteredMeals, mealNutritionMap]);
 
-  const conditionLabels = profile.conditions.map(
-    (id) => HEALTH_CONDITIONS.find((c) => c.id === id)?.label || id,
-  );
-  const allergenLabels = profile.allergens.map(
-    (id) => ALLERGEN_CATALOG.find((a) => a.id === id)?.label || id,
-  );
+  const { conditionLabels, allergenLabels } = useMemo(() => {
+    const badges = getProfileBadgeLabels(profile, { conditions: 20, allergens: 20 });
+    const nextAllergens =
+      profile.conditions.includes('celiachia') && !profile.allergens.includes('glutine')
+        ? [...badges.allergenLabels, 'Glutine']
+        : badges.allergenLabels;
+    return { conditionLabels: badges.conditionLabels, allergenLabels: nextAllergens };
+  }, [profile]);
 
   const showBpSection = capabilities.showBloodPressure || bloodPressureReadings.length > 0;
   const showGlucoseSection = capabilities.showGlycemia || glucoseReadings.length > 0;
@@ -179,6 +198,9 @@ export const DoctorReportModal: React.FC<DoctorReportModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Riepilogo personale per il medico"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="doctor-report-overlay fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs sm:p-4"
     >
       <div className="doctor-report-printable w-full sm:max-w-3xl max-h-[92dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white border border-[#E8DFD1] p-5 sm:p-8 space-y-6">
@@ -198,7 +220,7 @@ export const DoctorReportModal: React.FC<DoctorReportModalProps> = ({
                   key={d}
                   type="button"
                   onClick={() => setDaysRange(d)}
-                  className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  className={`min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                     daysRange === d
                       ? 'bg-white text-[#1F2922] shadow-xs'
                       : 'text-[#56645B] hover:text-[#1F2922]'
@@ -212,7 +234,7 @@ export const DoctorReportModal: React.FC<DoctorReportModalProps> = ({
             <button
               type="button"
               onClick={() => window.print()}
-              className="min-h-[42px] inline-flex items-center gap-2 rounded-xl bg-[#1E6B4B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#17553B] transition-colors whitespace-nowrap"
+              className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-[#1E6B4B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#17553B] transition-colors whitespace-nowrap"
             >
               <Printer className="w-4 h-4" />
               <span>Stampa / Salva PDF</span>
@@ -222,7 +244,7 @@ export const DoctorReportModal: React.FC<DoctorReportModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Chiudi riepilogo medico"
-              className="min-h-[42px] min-w-[42px] inline-flex items-center justify-center rounded-xl border border-[#DDD3C3] text-[#4A5B50] hover:bg-[#FAF7F2]"
+              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-[#DDD3C3] text-[#4A5B50] hover:bg-[#FAF7F2]"
             >
               <X className="w-5 h-5" />
             </button>

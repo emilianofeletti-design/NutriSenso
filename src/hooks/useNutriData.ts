@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { auth, signInWithGoogle, signOutUser } from '../firebase';
 import {
@@ -17,6 +17,7 @@ import {
   updateUserProfileDoc,
 } from '../services/firestoreSync';
 import { DEFAULT_ENERGY_PROFILE } from '../services/energyCalculator';
+import { getTodayDateKey, sortByIsoDateDesc } from '../services/nutriUtils';
 import type {
   BloodPressureReading,
   ChatMessage,
@@ -74,30 +75,16 @@ interface LocalPersistedState {
   scannedProducts: ScannedProductRecord[];
 }
 
-function getTodayDateKey(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
 function sortMealsDesc(list: MealEntry[]): MealEntry[] {
-  return [...list].sort(
-    (a, b) => new Date(b.eatenAt).getTime() - new Date(a.eatenAt).getTime(),
-  );
+  return sortByIsoDateDesc(list, (m) => m.eatenAt);
 }
 
 function sortGlucoseDesc(list: GlucoseReading[]): GlucoseReading[] {
-  return [...list].sort(
-    (a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime(),
-  );
+  return sortByIsoDateDesc(list, (g) => g.recordedAt);
 }
 
 function sortBpDesc(list: BloodPressureReading[]): BloodPressureReading[] {
-  return [...list].sort(
-    (a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime(),
-  );
+  return sortByIsoDateDesc(list, (b) => b.recordedAt);
 }
 
 function loadLocalState(): LocalPersistedState {
@@ -183,15 +170,19 @@ function loadCustomFoods(): CreaFoodItem[] {
   }
 }
 
-function loadWaterGlassesToday(): number {
+function loadWaterState(): { date: string; glasses: number } {
+  const today = getTodayDateKey();
   try {
     const raw = localStorage.getItem(WATER_LOG_KEY);
-    if (!raw) return 0;
+    if (!raw) return { date: today, glasses: 0 };
     const parsed = JSON.parse(raw) as { date?: string; glasses?: number };
-    if (parsed.date !== getTodayDateKey()) return 0;
-    return Math.max(0, Math.min(20, Math.round(Number(parsed.glasses) || 0)));
+    if (parsed.date !== today) return { date: today, glasses: 0 };
+    return {
+      date: today,
+      glasses: Math.max(0, Math.min(20, Math.round(Number(parsed.glasses) || 0))),
+    };
   } catch {
-    return 0;
+    return { date: today, glasses: 0 };
   }
 }
 
@@ -237,8 +228,16 @@ export function useNutriData() {
   const [onboardingCompleted, setOnboardingCompleted] = useState<boolean>(() =>
     loadInitialOnboardingDone(initial),
   );
-  const [waterGlassesToday, setWaterGlassesToday] = useState<number>(() => loadWaterGlassesToday());
+  const [waterState, setWaterState] = useState<{ date: string; glasses: number }>(() =>
+    loadWaterState(),
+  );
+  const todayKey = getTodayDateKey();
+  const waterGlassesToday = waterState.date === todayKey ? waterState.glasses : 0;
   const [customFoods, setCustomFoods] = useState<CreaFoodItem[]>(() => loadCustomFoods());
+  const profileRef = useRef(profile);
+  useEffect(() => {
+    profileRef.current = profile;
+  }, [profile]);
 
   // Persist local cache for offline resilience
   useEffect(() => {
@@ -275,14 +274,11 @@ export function useNutriData() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(
-        WATER_LOG_KEY,
-        JSON.stringify({ date: getTodayDateKey(), glasses: waterGlassesToday }),
-      );
+      localStorage.setItem(WATER_LOG_KEY, JSON.stringify(waterState));
     } catch {
       // Ignore storage errors
     }
-  }, [waterGlassesToday]);
+  }, [waterState]);
 
   useEffect(() => {
     try {
@@ -315,11 +311,19 @@ export function useNutriData() {
   }, []);
 
   const incrementWaterGlass = useCallback(() => {
-    setWaterGlassesToday((prev) => Math.min(20, prev + 1));
+    const today = getTodayDateKey();
+    setWaterState((prev) => {
+      const current = prev.date === today ? prev.glasses : 0;
+      return { date: today, glasses: Math.min(20, current + 1) };
+    });
   }, []);
 
   const decrementWaterGlass = useCallback(() => {
-    setWaterGlassesToday((prev) => Math.max(0, prev - 1));
+    const today = getTodayDateKey();
+    setWaterState((prev) => {
+      const current = prev.date === today ? prev.glasses : 0;
+      return { date: today, glasses: Math.max(0, current - 1) };
+    });
   }, []);
 
   // Listen to Firebase Auth state & attach Firestore realtime listeners ONLY when authenticated
@@ -341,10 +345,11 @@ export function useNutriData() {
       }
 
       try {
+        const latestProfile = profileRef.current;
         const syncedProfile = await ensureUserProfileDoc(firebaseUser.uid, {
-          ...profile,
+          ...latestProfile,
           userId: firebaseUser.uid,
-          displayName: firebaseUser.displayName || profile.displayName || 'Utente',
+          displayName: firebaseUser.displayName || latestProfile.displayName || 'Utente',
         });
         setProfile(syncedProfile);
         if (syncedProfile.consentAcceptedAt) {
@@ -450,6 +455,9 @@ export function useNutriData() {
         id: nextId,
         userId: uid,
       };
+      const prevMealsSnapshot = meals;
+      const prevMapSnapshot = mealNutritionMap;
+
       setMeals((prev) =>
         sortMealsDesc([updatedEntry, ...prev.filter((m) => m.id !== mealId)]),
       );
@@ -460,14 +468,20 @@ export function useNutriData() {
         return copy;
       });
       if (user) {
-        await saveMealToFirestore(user.uid, updatedEntry);
-        if (!mealId.startsWith('starter_')) {
-          await deleteMealFromFirestore(user.uid, mealId);
+        try {
+          await saveMealToFirestore(user.uid, updatedEntry);
+          if (!mealId.startsWith('starter_')) {
+            await deleteMealFromFirestore(user.uid, mealId);
+          }
+        } catch (err) {
+          setMeals(prevMealsSnapshot);
+          setMealNutritionMap(prevMapSnapshot);
+          throw err;
         }
       }
       return updatedEntry;
     },
-    [user],
+    [user, meals, mealNutritionMap],
   );
 
   const removeMeal = useCallback(
@@ -589,6 +603,17 @@ export function useNutriData() {
   );
 
   const exportAllUserData = useCallback(() => {
+    let weeklyPlanPrefs: unknown = null;
+    let weeklyPlanOverrides: unknown = null;
+    try {
+      const rawPrefs = localStorage.getItem('nutrisenso_weekly_plan_prefs_v1');
+      if (rawPrefs) weeklyPlanPrefs = JSON.parse(rawPrefs);
+      const rawOverrides = localStorage.getItem('nutrisenso_weekly_plan_overrides_v1');
+      if (rawOverrides) weeklyPlanOverrides = JSON.parse(rawOverrides);
+    } catch {
+      // Ignore parse errors
+    }
+
     const exportPayload = {
       exportedAt: new Date().toISOString(),
       app: 'NutriSenso PWA',
@@ -597,6 +622,8 @@ export function useNutriData() {
       energyProfile,
       waterGlassesToday,
       customFoods,
+      weeklyPlanPrefs,
+      weeklyPlanOverrides,
       meals,
       mealNutritionMap,
       glucoseReadings,
@@ -640,6 +667,10 @@ export function useNutriData() {
       localStorage.removeItem(FAVORITE_MEALS_KEY);
       localStorage.removeItem(CUSTOM_FOODS_KEY);
       localStorage.removeItem('nutrisenso_off_cache_v1');
+      localStorage.removeItem('nutrisenso_weekly_plan_prefs_v1');
+      localStorage.removeItem('nutrisenso_weekly_plan_overrides_v1');
+      localStorage.removeItem('nutrisenso_large_text_v1');
+      localStorage.removeItem('nutrisenso_high_contrast_v1');
     } catch {
       // Ignore storage errors
     }
@@ -651,10 +682,11 @@ export function useNutriData() {
     setBloodPressureReadings([]);
     setChatMessages(STARTER_CHAT);
     setScannedProducts([]);
-    setWaterGlassesToday(0);
+    setWaterState({ date: getTodayDateKey(), glasses: 0 });
     setCustomFoods([]);
     setOnboardingCompleted(false);
     setCloudSynced(false);
+    window.dispatchEvent(new Event('nutrisenso:data-erased'));
   }, [user]);
 
   return {

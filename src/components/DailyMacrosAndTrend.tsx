@@ -1,14 +1,10 @@
 import React, { useMemo } from 'react';
 import { Flame, TrendingUp } from 'lucide-react';
 import { calculateEnergyEstimate, resolveMealKcal } from '../services/energyCalculator';
+import { toLocalDateKey } from '../services/nutriUtils';
 import type { EnergyProfile, MealEntry, MealNutritionExtra } from '../types/nutrition';
 
-export function toLocalDateKey(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
+export { toLocalDateKey };
 
 export function getMealDateKey(meal: MealEntry): string {
   const parsed = new Date(meal.eatenAt);

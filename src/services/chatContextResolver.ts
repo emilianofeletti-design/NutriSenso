@@ -1,3 +1,4 @@
+import { stripDiacriticsLower } from './nutriUtils';
 import type { ChatMessage, UserProfile } from '../types/nutrition';
 
 export interface ActiveChatContext {
@@ -8,14 +9,8 @@ export interface ActiveChatContext {
   mealVariantCount: number;
 }
 
-function normalize(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-}
-
 const FOOD_TOPIC_IDS = new Set([
+  'pizza',
   'uova',
   'pesce',
   'legumi',
@@ -31,6 +26,7 @@ const FOOD_TOPIC_IDS = new Set([
 
 const TOPIC_DETECTORS: Array<{ id: string; label: string; ofLabel: string; patterns: string[] }> = [
   // 1. Concrete foods beat incidental condition mentions (e.g. "per il colesterolo le uova vanno bene?" -> uova)
+  { id: 'pizza', label: 'la pizza', ofLabel: 'alla pizza', patterns: ['pizza', 'focaccia', 'pizzeria'] },
   { id: 'uova', label: 'le uova', ofLabel: 'alle uova', patterns: ['uova', 'uovo', 'frittata', 'omelette'] },
   { id: 'pesce', label: 'il pesce', ofLabel: 'al pesce', patterns: ['pesce', 'salmone', 'sgombro', 'tonno', 'merluzzo', 'orata', 'alici', 'sardine'] },
   { id: 'legumi', label: 'i legumi', ofLabel: 'ai legumi', patterns: ['legumi', 'ceci', 'lenticchie', 'fagioli', 'piselli', 'fave', 'hummus'] },
@@ -64,7 +60,7 @@ export function extractActiveChatContext(chatHistory: ChatMessage[]): ActiveChat
   // Walk newest -> oldest to capture the most recent concrete topic and vital reading
   for (let i = recent.length - 1; i >= 0; i--) {
     const msg = recent[i];
-    const norm = normalize(msg.content);
+    const norm = stripDiacriticsLower(msg.content);
 
     if (msg.role === 'assistant' && norm.includes('piatto unico')) {
       mealVariantCount++;
@@ -73,13 +69,14 @@ export function extractActiveChatContext(chatHistory: ChatMessage[]): ActiveChat
     const mGluc =
       norm.match(/\b(\d{2,3})\s*mg\/dl\b/) ||
       (norm.includes('glicemi') ? norm.match(/\b([4-9]\d|[1-4]\d{2})\b/) : null);
-    if (lastGlucoseValue === null && mGluc) {
+    // Prefer readings explicitly stated by the user rather than clinical threshold ranges mentioned by assistant
+    if (msg.role === 'user' && lastGlucoseValue === null && mGluc) {
       const val = parseInt(mGluc[1], 10);
       if (val >= 35 && val <= 550) lastGlucoseValue = val;
     }
 
     const mBp = norm.match(/\b(8\d|9\d|1\d{2}|2[0-4]\d)\s*\/\s*([4-9]\d|1[0-4]\d)\b/);
-    if (lastBp === null && mBp) {
+    if (msg.role === 'user' && lastBp === null && mBp) {
       lastBp = { systolic: parseInt(mBp[1], 10), diastolic: parseInt(mBp[2], 10) };
     }
 
@@ -107,6 +104,11 @@ export function extractActiveChatContext(chatHistory: ChatMessage[]): ActiveChat
 }
 
 const TOPIC_FREQUENCY_AND_PORTION: Record<string, string[]> = {
+  pizza: [
+    'Per la pizza, la frequenza indicativa CREA è circa 1 volta a settimana come piatto unico conviviale:',
+    '• Porzione standard: 1 pizza media (~280–320 g) semplice (Margherita, Marinara o Ortolana); se monitori la glicemia o il peso puoi iniziare con un’insalata verde e gustarne metà o 3/4 lasciando il cornicione più spesso.',
+    '• Abbinala sempre ad acqua naturale (contiene già circa 3–4 g di sale!) e considera una breve camminata dopo cena.',
+  ],
   uova: [
     'Per le uova, le linee guida CREA indicano 2–4 uova a settimana (equivalenti a 1–2 secondi piatti da 2 uova ciascuno).',
     '• Porzione standard CREA: 1 uovo medio (~50 g) · per un secondo piatto completo: 2 uova.',
@@ -223,7 +225,7 @@ export function resolveContextualFollowUp(params: {
   const { message, chatHistory, profile } = params;
   if (!chatHistory || chatHistory.length === 0) return null;
 
-  const q = normalize(message.trim());
+  const q = stripDiacriticsLower(message.trim());
   if (q.length === 0) return null;
 
   const ctx = extractActiveChatContext(chatHistory);
@@ -337,6 +339,7 @@ export function resolveContextualFollowUp(params: {
     TOPIC_FREQUENCY_AND_PORTION[ctx.topicId] &&
     (q.includes('quante') ||
       q.includes('quanto') ||
+      q.includes('quanta') ||
       q.includes('porzion') ||
       q.includes('settimana') ||
       q.includes('spesso') ||
@@ -418,9 +421,14 @@ export function resolveContextualFollowUp(params: {
     !mentionsNewFoodOrCondition &&
     ctx.topicId &&
     (q.includes('altra idea') ||
+      q.includes('altre idee') ||
       q.includes('un altra') ||
       q.includes('un’altra') ||
       q.includes('altro esempio') ||
+      q.includes('altre opzion') ||
+      q.includes('cos altro') ||
+      q.includes('cos’altro') ||
+      q.includes('cosa altro') ||
       q.includes('alternativ') ||
       q.includes('non mi piace'))
   ) {

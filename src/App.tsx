@@ -101,6 +101,17 @@ function NutriSensoShell() {
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, [activeTab]);
 
+  useEffect(() => {
+    const handleErase = () => {
+      setLargeText(false);
+      setHighContrast(false);
+      setShowDoctorReport(false);
+      setActiveTab('home');
+    };
+    window.addEventListener('nutrisenso:data-erased', handleErase);
+    return () => window.removeEventListener('nutrisenso:data-erased', handleErase);
+  }, []);
+
   const toggleLargeText = () => setLargeText((prev) => !prev);
   const toggleHighContrast = () => setHighContrast((prev) => !prev);
 
@@ -354,10 +365,9 @@ function NutriSensoShell() {
           <button
             type="button"
             onClick={() => setActiveTab('home')}
-            className="font-editorial text-xl font-semibold tracking-tight text-[#1F2922] whitespace-nowrap shrink-0 flex items-center gap-2"
+            className="font-editorial text-xl font-semibold tracking-tight text-[#1F2922] whitespace-nowrap shrink-0"
           >
-            <span className="w-2.5 h-2.5 rounded-full bg-[#C4652D]" aria-hidden="true" />
-            <span>NutriSenso</span>
+            NutriSenso
           </button>
 
           {/* Zone 2: Clean single-line text navigation links (Desktop) */}
@@ -387,7 +397,7 @@ function NutriSensoShell() {
               <button
                 type="button"
                 onClick={() => setActiveTab('profilo')}
-                className="min-h-[42px] px-3.5 py-1.5 rounded-xl border border-[#DDD3C3] bg-white text-xs font-semibold text-[#1F2922] hover:bg-[#F5EFE5] transition-colors whitespace-nowrap shrink-0"
+                className="min-h-[44px] px-3.5 py-1.5 rounded-xl border border-[#DDD3C3] bg-white text-xs font-semibold text-[#1F2922] hover:bg-[#F5EFE5] transition-colors whitespace-nowrap shrink-0"
               >
                 {(user.displayName || 'Account').split(' ')[0]}
               </button>
@@ -395,7 +405,7 @@ function NutriSensoShell() {
               <button
                 type="button"
                 onClick={() => void loginGoogle()}
-                className="min-h-[42px] px-4 py-1.5 rounded-xl bg-[#1E6B4B] text-white text-xs font-semibold hover:bg-[#17553B] transition-colors whitespace-nowrap shrink-0"
+                className="min-h-[44px] px-4 py-1.5 rounded-xl bg-[#1E6B4B] text-white text-xs font-semibold hover:bg-[#17553B] transition-colors whitespace-nowrap shrink-0"
               >
                 Accedi
               </button>
@@ -416,7 +426,7 @@ function NutriSensoShell() {
             <button
               type="button"
               onClick={() => setActiveTab('home')}
-              className={`min-h-[42px] px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
+              className={`min-h-[44px] px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
                 activeTab === 'home'
                   ? 'bg-white text-[#14241B] shadow-xs'
                   : 'text-[#526358] hover:text-[#14241B]'
@@ -428,7 +438,7 @@ function NutriSensoShell() {
             <button
               type="button"
               onClick={() => setActiveTab('chat')}
-              className={`min-h-[42px] px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
+              className={`min-h-[44px] px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
                 activeTab === 'chat'
                   ? 'bg-white text-[#14241B] shadow-xs'
                   : 'text-[#526358] hover:text-[#14241B]'
@@ -446,7 +456,7 @@ function NutriSensoShell() {
             <button
               type="button"
               onClick={() => setActiveTab('glicemia')}
-              className={`min-h-[42px] px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
+              className={`min-h-[44px] px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
                 activeTab === 'glicemia'
                   ? 'bg-white text-[#14241B] shadow-xs'
                   : 'text-[#526358] hover:text-[#14241B]'
@@ -458,7 +468,7 @@ function NutriSensoShell() {
             <button
               type="button"
               onClick={() => setActiveTab('pressione')}
-              className={`min-h-[42px] px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
+              className={`min-h-[44px] px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
                 activeTab === 'pressione'
                   ? 'bg-white text-[#14241B] shadow-xs'
                   : 'text-[#526358] hover:text-[#14241B]'
@@ -500,6 +510,11 @@ function NutriSensoShell() {
                 setReturnToPlanner(false);
                 setDiarySection('pasti');
                 setAutoOpenMealComposer(true);
+                setActiveTab('diario');
+              }}
+              onOpenWeeklyPlan={() => {
+                setReturnToPlanner(false);
+                setDiarySection('piano');
                 setActiveTab('diario');
               }}
               onNavigate={(tab) => {
@@ -559,6 +574,7 @@ function NutriSensoShell() {
             onRecordScan={recordScannedProduct}
             onSendProductToChat={handleSendProductToChat}
             onLogProductAsMeal={addMeal}
+            onDeleteMeal={removeMeal}
           />
         )}
 

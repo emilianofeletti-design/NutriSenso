@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   Calendar,
   CalendarDays,
-  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -21,13 +20,13 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ALLERGEN_CATALOG,
   CREA_GROUP_LABELS,
   MINDFUL_CONTEXTS,
   OFFLINE_CREA_FOODS,
 } from '../data/italianFoods';
 import { searchOpenFoodFacts } from '../services/api';
 import {
-  calculateFoodKcalPer100g,
   resolveMealKcal,
 } from '../services/energyCalculator';
 import {
@@ -38,12 +37,19 @@ import {
   openFoodFactsProductToCreaFood,
   searchItalianFoods,
 } from '../services/foodSearch';
+import {
+  computePortionMacros,
+  getDefaultMealTypeByHour,
+  getLocalDateTimeValue,
+  MEAL_TYPE_LABELS,
+  toLocalDateKey,
+} from '../services/nutriUtils';
 import { getProfileCapabilities } from '../services/profileCapabilities';
 import {
   DailyMacrosAndTrend,
   getMealDateKey,
-  toLocalDateKey,
 } from './DailyMacrosAndTrend';
+import { UndoToastBanner } from './UndoToastBanner';
 import { WeeklyMealPlanner } from './WeeklyMealPlanner';
 import type {
   CreaFoodItem,
@@ -107,13 +113,6 @@ function getPortionStep(food: CreaFoodItem): number {
   return 50;
 }
 
-function getLocalDateTimeValue(date = new Date()): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
-    date.getHours(),
-  )}:${pad(date.getMinutes())}`;
-}
-
 function getLocalDateTimeForKey(dateKey: string): string {
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -137,14 +136,6 @@ function formatDateKeyLabel(dateKey: string, todayKey: string, yesterdayKey: str
     day: '2-digit',
     month: 'short',
   });
-}
-
-function getDefaultMealTypeByHour(): MealType {
-  const hour = new Date().getHours();
-  if (hour >= 5 && hour < 11) return 'colazione';
-  if (hour >= 11 && hour < 16) return 'pranzo';
-  if (hour >= 19 || hour < 5) return 'cena';
-  return 'spuntino';
 }
 
 const CUSTOM_FOOD_CATEGORIES: CreaFoodItem['category'][] = [
@@ -172,13 +163,6 @@ function loadFavorites(): FavoriteMealTemplate[] {
     return [];
   }
 }
-
-const MEAL_TYPE_LABELS: Record<MealType, string> = {
-  colazione: 'Colazione',
-  pranzo: 'Pranzo',
-  cena: 'Cena',
-  spuntino: 'Spuntino',
-};
 
 const QUALITY_LABELS: Record<MealEntry['qualityTier'], string> = {
   ottimo: 'Qualità ottima',
@@ -219,6 +203,20 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
 
   const [showComposer, setShowComposer] = useState(false);
   const [editingMealId, setEditingMealId] = useState<string | null>(null);
+  const [editingSnapshot, setEditingSnapshot] = useState<{
+    title: string;
+    manualCarbs: string;
+    qualityTier: MealEntry['qualityTier'];
+    novaGroup: number;
+    creaGroups: string[];
+    carbsGrams: number;
+    fiberGrams: number;
+    sugarsGrams: number;
+    glycemicImpact: MealEntry['glycemicImpact'];
+    allergenWarnings: string[];
+    aiInsight: string;
+    extra?: MealNutritionExtra;
+  } | null>(null);
   const [showOptionalDetails, setShowOptionalDetails] = useState(false);
   const [favorites, setFavorites] = useState<FavoriteMealTemplate[]>(() => loadFavorites());
   const [quickToast, setQuickToast] = useState<{ message: string; mealId: string } | null>(null);
@@ -251,7 +249,21 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
   const [customCategory, setCustomCategory] = useState<CreaFoodItem['category']>(
     'Cereali integrali e Pasta',
   );
+  const [customAllergens, setCustomAllergens] = useState<string[]>([]);
   const [customFoodError, setCustomFoodError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!showComposer) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setEditingMealId(null);
+        setEditingSnapshot(null);
+        setShowComposer(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showComposer]);
 
   useEffect(() => {
     try {
@@ -395,6 +407,7 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
 
   const openFreshComposer = () => {
     setEditingMealId(null);
+    setEditingSnapshot(null);
     setDescription('');
     setFoodQuery('');
     setSelectedFoods([]);
@@ -408,12 +421,27 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
     setManualCarbs('');
     setShowOptionalDetails(false);
     setShowCustomFoodForm(false);
+    setCustomAllergens([]);
     setComposerError(null);
     setShowComposer(true);
   };
 
   const openEditMeal = (meal: MealEntry) => {
     setEditingMealId(meal.id);
+    setEditingSnapshot({
+      title: meal.title,
+      manualCarbs: String(meal.carbsGrams),
+      qualityTier: meal.qualityTier,
+      novaGroup: meal.novaGroup,
+      creaGroups: meal.creaGroups,
+      carbsGrams: meal.carbsGrams,
+      fiberGrams: meal.fiberGrams,
+      sugarsGrams: meal.sugarsGrams,
+      glycemicImpact: meal.glycemicImpact,
+      allergenWarnings: meal.allergenWarnings,
+      aiInsight: meal.aiInsight,
+      extra: mealNutritionMap[meal.id],
+    });
     setMealType(meal.mealType);
     setDescription(meal.title);
     setFoodQuery('');
@@ -428,6 +456,7 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
     setManualCarbs(String(meal.carbsGrams));
     setShowOptionalDetails(true);
     setShowCustomFoodForm(false);
+    setCustomAllergens([]);
     setComposerError(null);
     setShowComposer(true);
   };
@@ -540,6 +569,7 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
 
   const resetComposer = () => {
     setEditingMealId(null);
+    setEditingSnapshot(null);
     setDescription('');
     setFoodQuery('');
     setSelectedFoods([]);
@@ -550,6 +580,7 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
     setManualCarbs('');
     setShowOptionalDetails(false);
     setShowCustomFoodForm(false);
+    setCustomAllergens([]);
     setCustomFoodError(null);
     setComposerError(null);
   };
@@ -559,6 +590,12 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
     const trimmedName = customName.trim();
     if (trimmedName.length < 2) {
       setCustomFoodError('Inserisci almeno 2 caratteri per il nome dell’alimento o ricetta.');
+      return;
+    }
+    if (
+      customFoods.some((f) => f.name.trim().toLowerCase() === trimmedName.toLowerCase())
+    ) {
+      setCustomFoodError(`Hai già salvato «${trimmedName}» tra I miei cibi.`);
       return;
     }
     const portion = Math.max(5, Math.min(1000, Math.round(Number(customPortion) || 100)));
@@ -578,7 +615,7 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
       fatPer100g: fat,
       novaGroup: 1,
       glycemicIndex: carbs >= 35 && fiber < 3 ? 60 : 40,
-      allergens: [],
+      allergens: customAllergens,
       frequencyCrea: 'Alimento personale',
       mindfulTip: 'Alimento o ricetta personale salvata nel tuo diario offline.',
     });
@@ -590,6 +627,7 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
     setCustomProtein('0');
     setCustomFat('0');
     setCustomFiber('0');
+    setCustomAllergens([]);
     setCustomFoodError(null);
     setShowCustomFoodForm(false);
   };
@@ -610,42 +648,73 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
           ? Number(manualCarbs)
           : null;
 
-      const evaluated = evaluateDeterministicMeal({
-        selectedItems: selectedFoods,
-        description: description.trim(),
-        mealType,
-        manualCarbs: parsedManual,
-        profile,
-      });
-
       const parsedDate = eatenAtLocal ? new Date(eatenAtLocal) : new Date();
       const eatenAtIso = Number.isNaN(parsedDate.getTime())
         ? new Date().toISOString()
         : parsedDate.toISOString();
 
-      const mealPayload: Omit<MealEntry, 'id' | 'userId'> = {
-        title: evaluated.title,
-        mealType,
-        notes: notes.trim(),
-        imageDataUrl: '',
-        qualityTier: evaluated.qualityTier,
-        novaGroup: evaluated.novaGroup,
-        creaGroups: evaluated.creaGroups,
-        carbsGrams: evaluated.carbsGrams,
-        fiberGrams: evaluated.fiberGrams,
-        sugarsGrams: evaluated.sugarsGrams,
-        glycemicImpact: evaluated.glycemicImpact,
-        satietyLevel,
-        mindfulContext,
-        allergenWarnings: evaluated.allergenWarnings,
-        aiInsight: evaluated.insight,
-        eatenAt: eatenAtIso,
-      };
-      const extraPayload: MealNutritionExtra = {
-        kcal: evaluated.kcal,
-        proteinGrams: evaluated.proteinGrams,
-        fatGrams: evaluated.fatGrams,
-      };
+      const isMetadataOnlyEdit =
+        Boolean(editingMealId && editingSnapshot) &&
+        selectedFoods.length === 0 &&
+        description.trim() === editingSnapshot!.title.trim() &&
+        manualCarbs === editingSnapshot!.manualCarbs;
+
+      let mealPayload: Omit<MealEntry, 'id' | 'userId'>;
+      let extraPayload: MealNutritionExtra | undefined;
+
+      if (isMetadataOnlyEdit && editingSnapshot) {
+        mealPayload = {
+          title: editingSnapshot.title,
+          mealType,
+          notes: notes.trim(),
+          imageDataUrl: '',
+          qualityTier: editingSnapshot.qualityTier,
+          novaGroup: editingSnapshot.novaGroup,
+          creaGroups: editingSnapshot.creaGroups,
+          carbsGrams: editingSnapshot.carbsGrams,
+          fiberGrams: editingSnapshot.fiberGrams,
+          sugarsGrams: editingSnapshot.sugarsGrams,
+          glycemicImpact: editingSnapshot.glycemicImpact,
+          satietyLevel,
+          mindfulContext,
+          allergenWarnings: editingSnapshot.allergenWarnings,
+          aiInsight: editingSnapshot.aiInsight,
+          eatenAt: eatenAtIso,
+        };
+        extraPayload = editingSnapshot.extra;
+      } else {
+        const evaluated = evaluateDeterministicMeal({
+          selectedItems: selectedFoods,
+          description: description.trim(),
+          mealType,
+          manualCarbs: parsedManual,
+          profile,
+        });
+
+        mealPayload = {
+          title: evaluated.title,
+          mealType,
+          notes: notes.trim(),
+          imageDataUrl: '',
+          qualityTier: evaluated.qualityTier,
+          novaGroup: evaluated.novaGroup,
+          creaGroups: evaluated.creaGroups,
+          carbsGrams: evaluated.carbsGrams,
+          fiberGrams: evaluated.fiberGrams,
+          sugarsGrams: evaluated.sugarsGrams,
+          glycemicImpact: evaluated.glycemicImpact,
+          satietyLevel,
+          mindfulContext,
+          allergenWarnings: evaluated.allergenWarnings,
+          aiInsight: evaluated.insight,
+          eatenAt: eatenAtIso,
+        };
+        extraPayload = {
+          kcal: evaluated.kcal,
+          proteinGrams: evaluated.proteinGrams,
+          fatGrams: evaluated.fatGrams,
+        };
+      }
 
       if (editingMealId && onUpdateMeal) {
         const updated = await onUpdateMeal(editingMealId, mealPayload, extraPayload);
@@ -744,35 +813,16 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
 
       {/* Quick Repeat Confirmation Toast with Undo */}
       {quickToast && (
-        <div
-          role="status"
-          className="rounded-2xl border border-[#C8DFCE] bg-[#F2F8F3] px-4 py-3 text-sm text-[#1E6B4B] flex flex-wrap items-center justify-between gap-3"
-        >
-          <span className="flex items-center gap-2 font-medium min-w-0">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span className="truncate">{quickToast.message}</span>
-          </span>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                void onDeleteMeal(quickToast.mealId);
-                setQuickToast(null);
-              }}
-              className="min-h-[36px] px-3 rounded-lg border border-[#1E6B4B]/30 bg-white text-xs font-semibold text-[#1F2922] hover:bg-[#FAF7F2]"
-            >
-              Annulla
-            </button>
-            <button
-              type="button"
-              onClick={() => setQuickToast(null)}
-              aria-label="Chiudi conferma"
-              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-[#1E6B4B] hover:bg-white/60"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
+        <UndoToastBanner
+          message={quickToast.message}
+          tone="success"
+          onUndo={() => {
+            void onDeleteMeal(quickToast.mealId);
+            setQuickToast(null);
+          }}
+          onDismiss={() => setQuickToast(null)}
+          dismissAriaLabel="Chiudi conferma"
+        />
       )}
 
       {/* Day Navigator Bar */}
@@ -785,7 +835,7 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
               setShowAllDays(false);
             }}
             aria-label="Giorno precedente"
-            className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border border-[#E8DFD1] bg-[#FAF7F2] text-[#1F2922] hover:bg-[#EFE8DC] transition-colors"
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-[#E8DFD1] bg-[#FAF7F2] text-[#1F2922] hover:bg-[#EFE8DC] transition-colors"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -796,7 +846,7 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
               setSelectedDateKey(todayKey);
               setShowAllDays(false);
             }}
-            className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold transition-colors ${
+            className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold transition-colors ${
               !showAllDays && selectedDateKey === todayKey
                 ? 'bg-[#1E6B4B] text-white'
                 : 'border border-[#E8DFD1] bg-[#FAF7F2] text-[#4A5B50] hover:text-[#1F2922]'
@@ -811,7 +861,7 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
               setSelectedDateKey(yesterdayKey);
               setShowAllDays(false);
             }}
-            className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold transition-colors ${
+            className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold transition-colors ${
               !showAllDays && selectedDateKey === yesterdayKey
                 ? 'bg-[#1E6B4B] text-white'
                 : 'border border-[#E8DFD1] bg-[#FAF7F2] text-[#4A5B50] hover:text-[#1F2922]'
@@ -827,7 +877,7 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
               setShowAllDays(false);
             }}
             aria-label="Giorno successivo"
-            className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border border-[#E8DFD1] bg-[#FAF7F2] text-[#1F2922] hover:bg-[#EFE8DC] transition-colors"
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-[#E8DFD1] bg-[#FAF7F2] text-[#1F2922] hover:bg-[#EFE8DC] transition-colors"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
@@ -893,29 +943,29 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
         </div>
       )}
 
-      {/* 1-Tap Repeat Favorites & Recent Meals Strip */}
+      {/* 1-Tap Repeat Favorites & Recent Meals Compact Horizontal Strip */}
       {quickRepeatItems.length > 0 && (
-        <section className="bg-white rounded-3xl border border-[#E8DFD1] p-4 sm:p-5 space-y-3">
+        <section className="rounded-2xl border border-[#E8DFD1] bg-white px-4 py-3 space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-sm font-semibold text-[#1F2922]">
-              Ripeti in un tocco (preferiti e recenti)
+            <p className="text-xs font-semibold text-[#1F2922]">
+              Ripeti in un tocco per oggi
             </p>
-            <span className="text-xs text-[#56645B]">Salva subito nel diario di oggi</span>
+            <span className="text-[11px] text-[#56645B]">Preferiti e recenti</span>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
             {quickRepeatItems.map(({ template, isFavorite }) => (
               <button
                 key={template.key}
                 type="button"
                 onClick={() => void handleRepeatTemplate(template)}
-                className="min-h-[44px] max-w-full inline-flex items-center gap-2 rounded-xl border border-[#DDD3C3] bg-[#FFFBF3] hover:bg-[#F5EFE5] px-3.5 py-2 text-left text-xs font-medium text-[#1F2922] transition-colors"
+                className="min-h-[40px] shrink-0 inline-flex items-center gap-2 rounded-xl border border-[#DDD3C3] bg-[#FFFBF3] hover:bg-[#F5EFE5] px-3 py-1.5 text-left text-xs font-medium text-[#1F2922] transition-colors"
               >
                 {isFavorite ? (
                   <Star className="w-3.5 h-3.5 text-[#C4652D] fill-[#C4652D] shrink-0" />
                 ) : (
                   <RotateCcw className="w-3.5 h-3.5 text-[#1E6B4B] shrink-0" />
                 )}
-                <span className="truncate max-w-[220px]">{template.title}</span>
+                <span className="truncate max-w-[190px]">{template.title}</span>
                 <span className="text-[11px] text-[#56645B] shrink-0">
                   · {MEAL_TYPE_LABELS[template.mealType]}
                 </span>
@@ -1016,7 +1066,7 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
                         type="button"
                         onClick={() => openEditMeal(meal)}
                         aria-label={`Modifica ${meal.title}`}
-                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[#7A8A80] hover:text-[#1E6B4B] hover:bg-[#F2F8F4] transition-colors"
+                        className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-[#7A8A80] hover:text-[#1E6B4B] hover:bg-[#F2F8F4] transition-colors"
                       >
                         <Pencil className="w-4 h-4" />
                       </button>
@@ -1030,7 +1080,7 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
                           : `Salva ${meal.title} tra i preferiti`
                       }
                       aria-pressed={isFav}
-                      className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg transition-colors ${
+                      className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg transition-colors ${
                         isFav
                           ? 'text-[#C4652D] bg-[#FFFBF3]'
                           : 'text-[#7A8A80] hover:text-[#C4652D] hover:bg-[#FAF7F2]'
@@ -1042,7 +1092,7 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
                       type="button"
                       onClick={() => void onDeleteMeal(meal.id)}
                       aria-label={`Elimina ${meal.title}`}
-                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[#7A8A80] hover:text-[#B91C1C] hover:bg-red-50 transition-colors"
+                      className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-[#7A8A80] hover:text-[#B91C1C] hover:bg-red-50 transition-colors"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -1162,7 +1212,19 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
 
       {/* Streamlined 5-Second Meal Builder Modal */}
       {showComposer && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-xs sm:p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={editingMealId ? 'Modifica pasto' : 'Nuovo pasto'}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setEditingMealId(null);
+              setEditingSnapshot(null);
+              setShowComposer(false);
+            }
+          }}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-xs sm:p-4"
+        >
           <div className="w-full sm:max-w-xl max-h-[92dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white border border-[#E8DFD1] p-5 sm:p-6 space-y-5">
             <div className="w-10 h-1.5 bg-[#DDD3C3] rounded-full mx-auto sm:hidden" />
 
@@ -1181,6 +1243,7 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
                 type="button"
                 onClick={() => {
                   setEditingMealId(null);
+                  setEditingSnapshot(null);
                   setShowComposer(false);
                 }}
                 aria-label="Chiudi modulo pasto"
@@ -1329,13 +1392,44 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
                         />
                       </div>
                     </div>
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-medium text-[#4A5B50]">
+                        Allergeni presenti (opzionale)
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {ALLERGEN_CATALOG.map((al) => {
+                          const active = customAllergens.includes(al.id);
+                          return (
+                            <button
+                              key={al.id}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() =>
+                                setCustomAllergens((prev) =>
+                                  prev.includes(al.id)
+                                    ? prev.filter((x) => x !== al.id)
+                                    : [...prev, al.id],
+                                )
+                              }
+                              className={`min-h-[30px] px-2 rounded-lg text-[11px] font-medium border transition-colors ${
+                                active
+                                  ? 'border-[#B91C1C] bg-red-50 text-[#991B1B]'
+                                  : 'border-[#D4E6DA] bg-white text-[#4A5B50] hover:bg-[#FAF7F2]'
+                              }`}
+                            >
+                              {al.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                     {customFoodError && (
                       <p className="text-[11px] text-[#991B1B] font-medium">{customFoodError}</p>
                     )}
                     <button
                       type="button"
                       onClick={handleCreateCustomFood}
-                      className="w-full min-h-[38px] rounded-xl bg-[#1E6B4B] text-white text-xs font-semibold hover:bg-[#17553B] transition-colors"
+                      className="w-full min-h-[44px] rounded-xl bg-[#1E6B4B] text-white text-xs font-semibold hover:bg-[#17553B] transition-colors"
                     >
                       Salva alimento e aggiungilo al pasto
                     </button>
@@ -1407,11 +1501,7 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
                 {foodSuggestions.length > 0 ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-52 overflow-y-auto pr-1">
                     {foodSuggestions.map((food) => {
-                      const portionCarbs =
-                        Math.round((food.carbsPer100g * food.creaPortionGrams) / 10) / 10;
-                      const portionKcal = Math.round(
-                        (calculateFoodKcalPer100g(food) * food.creaPortionGrams) / 100,
-                      );
+                      const portion = computePortionMacros(food, food.creaPortionGrams);
                       const isCustom = customFoodIdSet.has(food.id);
                       return (
                         <div
@@ -1430,9 +1520,9 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
                               <span className="text-[11px] text-[#56645B] font-mono tabular-nums">
                                 {isCustom ? 'Personale · ' : ''}
                                 {food.creaPortionGrams}g
-                                {capabilities.showGlycemia ? ` · ${portionCarbs}g CHO` : ''}
+                                {capabilities.showGlycemia ? ` · ${portion.carbs}g CHO` : ''}
                                 {energyProfile.enabled || !capabilities.showGlycemia
-                                  ? ` · ~${portionKcal} kcal`
+                                  ? ` · ~${portion.kcal} kcal`
                                   : ''}
                               </span>
                             </div>
@@ -1497,11 +1587,7 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
                         </p>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-44 overflow-y-auto pr-1">
                           {onlineFoodResults.map((food) => {
-                            const portionCarbs =
-                              Math.round((food.carbsPer100g * food.creaPortionGrams) / 10) / 10;
-                            const portionKcal = Math.round(
-                              (calculateFoodKcalPer100g(food) * food.creaPortionGrams) / 100,
-                            );
+                            const portion = computePortionMacros(food, food.creaPortionGrams);
                             return (
                               <button
                                 key={food.id}
@@ -1515,8 +1601,8 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
                                   </span>
                                   <span className="text-[11px] text-[#56645B] font-mono tabular-nums">
                                     {food.creaPortionGrams}g
-                                    {capabilities.showGlycemia ? ` · ${portionCarbs}g CHO` : ''}
-                                    {` · ~${portionKcal} kcal`}
+                                    {capabilities.showGlycemia ? ` · ${portion.carbs}g CHO` : ''}
+                                    {` · ~${portion.kcal} kcal`}
                                   </span>
                                 </div>
                                 <Plus className="w-4 h-4 text-[#1E6B4B] shrink-0" />
