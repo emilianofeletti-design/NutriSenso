@@ -20,6 +20,7 @@ import { DEFAULT_ENERGY_PROFILE } from '../services/energyCalculator';
 import type {
   BloodPressureReading,
   ChatMessage,
+  CreaFoodItem,
   EnergyProfile,
   GlucoseReading,
   MealEntry,
@@ -35,6 +36,7 @@ const MEAL_NUTRITION_KEY = 'nutrisenso_meal_nutrition_v1';
 const ONBOARDING_DONE_KEY = 'nutrisenso_onboarding_done_v1';
 const WATER_LOG_KEY = 'nutrisenso_water_log_v1';
 const FAVORITE_MEALS_KEY = 'nutrisenso_favorite_meals_v1';
+const CUSTOM_FOODS_KEY = 'nutrisenso_custom_foods_v1';
 
 const DEFAULT_PROFILE: UserProfile = {
   userId: 'local_guest',
@@ -170,6 +172,17 @@ function loadMealNutritionMap(): Record<string, MealNutritionExtra> {
   }
 }
 
+function loadCustomFoods(): CreaFoodItem[] {
+  try {
+    const raw = localStorage.getItem(CUSTOM_FOODS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as CreaFoodItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 function loadWaterGlassesToday(): number {
   try {
     const raw = localStorage.getItem(WATER_LOG_KEY);
@@ -225,6 +238,7 @@ export function useNutriData() {
     loadInitialOnboardingDone(initial),
   );
   const [waterGlassesToday, setWaterGlassesToday] = useState<number>(() => loadWaterGlassesToday());
+  const [customFoods, setCustomFoods] = useState<CreaFoodItem[]>(() => loadCustomFoods());
 
   // Persist local cache for offline resilience
   useEffect(() => {
@@ -269,6 +283,27 @@ export function useNutriData() {
       // Ignore storage errors
     }
   }, [waterGlassesToday]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CUSTOM_FOODS_KEY, JSON.stringify(customFoods));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [customFoods]);
+
+  const addCustomFood = useCallback((food: Omit<CreaFoodItem, 'id'>) => {
+    const created: CreaFoodItem = {
+      ...food,
+      id: makeSafeDocId('custom'),
+    };
+    setCustomFoods((prev) => [created, ...prev]);
+    return created;
+  }, []);
+
+  const removeCustomFood = useCallback((foodId: string) => {
+    setCustomFoods((prev) => prev.filter((f) => f.id !== foodId));
+  }, []);
 
   const completeOnboarding = useCallback(() => {
     setOnboardingCompleted(true);
@@ -400,6 +435,41 @@ export function useNutriData() {
     [user],
   );
 
+  const updateMeal = useCallback(
+    async (
+      mealId: string,
+      mealInput: Omit<MealEntry, 'id' | 'userId'>,
+      extra?: MealNutritionExtra,
+    ) => {
+      const uid = user?.uid || 'local_guest';
+      // When cloud-synced, create a new meal doc and remove the old one so Firestore rules
+      // (which restrict direct field updates) always succeed seamlessly.
+      const nextId = user ? makeSafeDocId('meal') : mealId;
+      const updatedEntry: MealEntry = {
+        ...mealInput,
+        id: nextId,
+        userId: uid,
+      };
+      setMeals((prev) =>
+        sortMealsDesc([updatedEntry, ...prev.filter((m) => m.id !== mealId)]),
+      );
+      setMealNutritionMap((prev) => {
+        const copy = { ...prev };
+        if (nextId !== mealId) delete copy[mealId];
+        if (extra) copy[nextId] = extra;
+        return copy;
+      });
+      if (user) {
+        await saveMealToFirestore(user.uid, updatedEntry);
+        if (!mealId.startsWith('starter_')) {
+          await deleteMealFromFirestore(user.uid, mealId);
+        }
+      }
+      return updatedEntry;
+    },
+    [user],
+  );
+
   const removeMeal = useCallback(
     async (mealId: string) => {
       setMeals((prev) => prev.filter((m) => m.id !== mealId));
@@ -526,6 +596,7 @@ export function useNutriData() {
       profile,
       energyProfile,
       waterGlassesToday,
+      customFoods,
       meals,
       mealNutritionMap,
       glucoseReadings,
@@ -546,6 +617,7 @@ export function useNutriData() {
     profile,
     energyProfile,
     waterGlassesToday,
+    customFoods,
     meals,
     mealNutritionMap,
     glucoseReadings,
@@ -566,6 +638,7 @@ export function useNutriData() {
       localStorage.removeItem(ONBOARDING_DONE_KEY);
       localStorage.removeItem(WATER_LOG_KEY);
       localStorage.removeItem(FAVORITE_MEALS_KEY);
+      localStorage.removeItem(CUSTOM_FOODS_KEY);
       localStorage.removeItem('nutrisenso_off_cache_v1');
     } catch {
       // Ignore storage errors
@@ -579,6 +652,7 @@ export function useNutriData() {
     setChatMessages(STARTER_CHAT);
     setScannedProducts([]);
     setWaterGlassesToday(0);
+    setCustomFoods([]);
     setOnboardingCompleted(false);
     setCloudSynced(false);
   }, [user]);
@@ -598,6 +672,7 @@ export function useNutriData() {
     scannedProducts,
     onboardingCompleted,
     waterGlassesToday,
+    customFoods,
     loginGoogle,
     logout,
     updateProfile,
@@ -605,7 +680,10 @@ export function useNutriData() {
     completeOnboarding,
     incrementWaterGlass,
     decrementWaterGlass,
+    addCustomFood,
+    removeCustomFood,
     addMeal,
+    updateMeal,
     removeMeal,
     addGlucoseReading,
     removeGlucoseReading,

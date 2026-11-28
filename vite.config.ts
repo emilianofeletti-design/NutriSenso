@@ -19,7 +19,7 @@ export default defineConfig(() => {
           id: basePath,
           name: 'NutriSenso — Alimentazione Consapevole',
           short_name: 'NutriSenso',
-          description: 'Guida consapevole alla qualità degli alimenti secondo CREA e Ministero della Salute, con scanner Open Food Facts, diario visivo e diario glicemico CGM.',
+          description: 'PWA italiana 100% deterministica e offline per alimentazione consapevole (CREA/LARN), diario pasti, fabbisogno kcal, scanner Open Food Facts, glicemia CGM, pressione arteriosa e riepilogo medico PDF.',
           theme_color: '#1E6B4B',
           background_color: '#F8F9F7',
           display: 'standalone',
@@ -111,7 +111,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
           type: 'module',
         },
       }),

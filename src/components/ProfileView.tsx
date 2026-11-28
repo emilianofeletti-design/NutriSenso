@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   Check,
   CheckCircle2,
   Cloud,
@@ -59,6 +60,8 @@ interface ProfileViewProps {
   onOpenDoctorReport: () => void;
   onExportData: () => void;
   onEraseAllData: () => Promise<void>;
+  returnLabel?: string;
+  onReturn?: () => void;
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
@@ -80,6 +83,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onOpenDoctorReport,
   onExportData,
   onEraseAllData,
+  returnLabel,
+  onReturn,
 }) => {
   const [draft, setDraft] = useState<UserProfile>(profile);
   const [savedNotice, setSavedNotice] = useState(false);
@@ -147,14 +152,31 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {returnLabel && onReturn && (
+        <div className="rounded-2xl border border-[#C8DFCE] bg-[#F2F8F3] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs sm:text-sm text-[#1F2922]">
+            Le modifiche agli obiettivi qui sotto aggiornano subito il tuo piano settimanale, il
+            diario e la guida.
+          </span>
+          <button
+            type="button"
+            onClick={onReturn}
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-[#1E6B4B] hover:bg-[#17553B] text-xs font-semibold text-white inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>{returnLabel}</span>
+          </button>
+        </div>
+      )}
+
       <div>
         <h1 className="text-2xl sm:text-3xl font-semibold text-[#14241B] tracking-tight">
           Profilo Clinico, Privacy & Cloud
         </h1>
         <p className="text-sm text-[#596B60] mt-1">
           {draftCapabilities.showGlycemia
-            ? 'Personalizza percorso, allergeni, patologie e target glicemici, gestisci il consenso GDPR e sincronizza i dati con Google.'
-            : 'Scegli il tuo percorso, personalizza allergeni e obiettivi, gestisci il consenso GDPR e sincronizza i dati con Google.'}
+            ? 'Unico punto per gestire obiettivi, allergeni, patologie e target glicemici collegati a tutta l’app, oltre al consenso GDPR e cloud Google.'
+            : 'Unico punto per gestire obiettivi, allergeni e fascia kcal collegati a tutta l’app (Oggi, Diario, Piano settimanale LARN e Guida).'}
         </p>
       </div>
 

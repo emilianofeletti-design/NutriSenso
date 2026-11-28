@@ -129,7 +129,11 @@ export function computeToggledFocusState(
       nextEnergy = { ...nextEnergy, enabled: false };
     } else {
       goals = addUniqueCapped(goals, 'gestione_peso', SCHEMA_LIMITS.GOALS_MAX);
-      nextEnergy = { ...nextEnergy, enabled: true };
+      nextEnergy = {
+        ...nextEnergy,
+        enabled: true,
+        weightGoal: nextEnergy.weightGoal === 'mantenimento' ? 'calo_dolce' : nextEnergy.weightGoal,
+      };
     }
   } else if (moduleId === 'pressione') {
     if (isCurrentlyActive) {

@@ -1,64 +1,115 @@
 # NutriSenso — PWA di Alimentazione Consapevole (Italia)
 
-Progressive Web App mobile-first orientata al **comportamento alimentare consapevole** e alla **qualità nutrizionale** secondo le **Linee Guida per una Sana Alimentazione (CREA / Ministero della Salute)** e le metanalisi scientifiche più recenti.
+Progressive Web App mobile-first **100% deterministica, zero-AI e utilizzabile offline**, dedicata all'**alimentazione consapevole**, alla **qualità nutrizionale** e al **monitoraggio quotidiano** secondo le principali linee guida scientifiche ufficiali italiane ed europee (**CREA 2018**, **SINU / LARN**, **SID / AMD**, **ESH / SIIA**, **ESC / EAS**).
+
+> **Nessuna API key AI richiesta · Nessun costo ricorrente · Privacy-first**: tutta l'elaborazione nutrizionale avviene localmente sul dispositivo.
+
+---
 
 ## Funzionalità Principali
 
-- **Chat Nutrizionale Consapevole**: assistente conversazionale basato su Gemini (proxy server-side `/api/chat`) calibrato sulle linee guida CREA, classificazione NOVA, patologie (diabete T1/T2/gestazionale, ipertensione, celiachia, dislipidemia) e allergeni.
-- **Diario Visivo dei Pasti**: acquisizione o caricamento foto del piatto con valutazione qualitativa automatica, stima precisa dei carboidrati e fibre, livello NOVA, gruppi CREA e ascolto di fame/sazietà.
-- **Scanner Codici a Barre + API Open Food Facts Italia**: scansione fotocamera EAN-13/EAN-8 (`html5-qrcode`) collegata alle API ufficiali `it.openfoodfacts.org` con **alert automatici per allergeni e patologie**.
-- **Tabelle Nutrizionali CREA/BDA Offline**: database nutrizionale italiano completo (carboidrati, indice glicemico, fibre, porzioni CREA, allergeni) consultabile anche senza connessione grazie a Service Worker Workbox e cache locale.
-- **Diario Glicemico & Dispositivi Indossabili (CGM)**: grafico continuo (Recharts) con fascia Time-in-Range personalizzabile, supporto Web Bluetooth CGM (`0x1808`), import CSV LibreView/Dexcom e simulatore live di sensori indossabili.
-- **Cloud Sync & Autenticazione Google**: backend serverless gratuito su **Firebase (Auth Google + Firestore)** con persistenza offline e regole di sicurezza Zero-Trust (`firestore.rules`).
+- **Guida Nutrizionale Deterministica Offline**: assistente informativo locale basato su regole verificabili (indice glicemico, fibre, classificazione NOVA, porzioni CREA, combinazione pasti, lettura etichette) calibrato su patologie e allergeni, con **contatore giornaliero dell'acqua** e **onboarding rapido in 2 passaggi**.
+- **Interfaccia Adattiva Multi-Obiettivo**: le sezioni e gli indicatori si attivano o si nascondono in base agli obiettivi scelti dall'utente (combinabili liberamente): *Benessere generale*, *Controllo peso e kcal*, *Diabete / Glicemia*, *Pressione arteriosa*, *Colesterolo / Dislipidemia* e *Celiachia*.
+- **Diario Alimentare Rapido**: registrazione dei pasti in pochi secondi tramite il catalogo alimentare italiano offline, **preferiti persistenti** e **ripetizione 1-tap**, con stima di carboidrati, fibre, zuccheri, kcal, proteine, grassi, grado di trasformazione **NOVA**, gruppi **CREA**, data/ora modificabile, annullamento rapido e ascolto di fame/sazietà.
+- **Stima Fabbisogno Energetico & Controllo Peso**: calcolo orientativo del fabbisogno calorico e proteico giornaliero (equazione **Mifflin-St Jeor** + livelli di attività **LARN**) con salvaguardie automatiche per fascia over 65, sottopeso (IMC basso) e limiti calorici minimi di sicurezza.
+- **Scanner Codici a Barre + Semaforo Personalizzato**: scansione fotocamera EAN-13/EAN-8 (`html5-qrcode`) collegata alle API gratuite `it.openfoodfacts.org` (con cache locale `localStorage` + Workbox), **verdetto a semaforo personalizzato** (*Verde / Ambra / Rosso*) tarato su allergeni e patologie dell'utente, più **tabelle nutrizionali offline** sempre consultabili senza rete.
+- **Diario Glicemico & Sensori CGM** *(sezione attiva per profili con diabete/prediabete)*: grafico continuo Recharts con fascia *Time-in-Range* personalizzabile, inserimento con data/ora modificabile ed eliminazione, import CSV LibreView/Dexcom e supporto Web Bluetooth CGM (`0x1808`).
+- **Diario Pressione Arteriosa** *(sezione attiva per profili con ipertensione/monitoraggio pressorio)*: registrazione periodica di sistolica, diastolica, battiti, braccio e contesto con storico grafico e classificazione informativa **ESH / SIIA**.
+- **Riepilogo Stampabile per il Medico (PDF)**: generazione immediata di un report ordinato sugli ultimi **7 o 30 giorni** (profilo, andamento pressorio, glicemia, diario pasti) ottimizzato per la stampa o il salvataggio in PDF (`@media print`).
+- **Accessibilità & Leggibilità Inclusiva**: **Modalità Alto Contrasto (WCAG AAA)**, **Modalità Testo Grande**, target touch ≥ 44 px e gerarchia tipografica pensata anche per utenti senior o con ipovisione.
+- **Cloud Sync Opzionale & Privacy GDPR**: utilizzabile subito in locale senza registrazione; accesso **Google opzionale** con **Firebase (Auth + Firestore)**, persistenza offline, regole Zero-Trust (`firestore.rules`), esportazione dati JSON (Art. 20 GDPR) e cancellazione integrale (Art. 17 GDPR).
 
-## Architettura del Repository (Pronto per GitHub & Deploy Free)
+---
+
+## Architettura del Repository
 
 ```text
 nutrisenso-pwa/
-├── public/                      # Icone PWA conformi Android/iOS (180, 192, 512, maskable, SVG)
+├── public/                              # Icone PWA Android/iOS (180, 192, 512, maskable, SVG)
 ├── src/
-│   ├── assets/images/           # Asset fotografici ottimizzati
-│   ├── components/              # Componenti UI modulari (Chat, Diario, Scanner, Glicemia, Profilo, PWA)
-│   ├── data/                    # Tabelle nutrizionali italiane CREA/BDA offline + catalogo allergeni
-│   ├── hooks/                   # Hook React (useAuth, usePWAInstall, useOnlineStatus, useUserData)
-│   ├── services/                # Client API server-side (/api/chat, /api/openfoodfacts) + cache offline
-│   ├── types/                   # Modelli TypeScript rigorosi sincronizzati con firebase-blueprint.json
-│   ├── firebase.ts              # Inizializzazione Firebase Auth/Firestore + persistenza offline
-│   ├── App.tsx                  # Shell responsive mobile-first (Bottom Tab Bar + Workspace Desktop)
-│   └── index.css                # Tailwind CSS v4 + design token tipografici
-├── server.ts                    # Server Express (Vite middleware in dev + proxy Gemini & Open Food Facts)
-├── firebase-blueprint.json      # Schema canonico delle collezioni Firestore
-├── firestore.rules              # Regole di sicurezza Firestore verificate con ESLint
-├── security_spec.md             # Specifica di sicurezza e casi di test "Dirty Dozen"
-├── vite.config.ts               # Configurazione Vite + vite-plugin-pwa (Workbox)
-└── .env.example                 # Variabili d'ambiente richieste
+│   ├── components/
+│   │   ├── HomeDashboard.tsx            # Schermata "Oggi": riepilogo giornata, obiettivi, idratazione e scorciatoie
+│   │   ├── ChatWorkspace.tsx            # Sezione dedicata "Guida": chat offline a scorrimento interno senza salti pagina
+│   │   ├── QuickOnboardingCard.tsx      # Configurazione guidata iniziale in 2 passaggi
+│   │   ├── VisualDiary.tsx              # Diario alimentare rapido (preferiti, 1-tap repeat, NOVA/CREA)
+│   │   ├── ScannerAndFoods.tsx          # Scanner EAN Open Food Facts, semaforo personalizzato e tabelle offline
+│   │   ├── GlycemiaTracker.tsx          # Diario glicemico, grafico TIR, import CSV e Web Bluetooth CGM
+│   │   ├── BloodPressureTracker.tsx     # Diario pressione arteriosa e classificazione informativa ESH/SIIA
+│   │   ├── DoctorReportModal.tsx        # Riepilogo clinico-alimentare stampabile / PDF (7 o 30 giorni)
+│   │   ├── ProfileView.tsx              # Profilo, obiettivi multipli, fabbisogno kcal, accessibilità e GDPR
+│   │   ├── PWAControls.tsx              # Banner installazione PWA e indicatore stato offline
+│   │   └── ErrorBoundary.tsx            # Gestione sicura errori di rendering
+│   ├── data/
+│   │   └── italianFoods.ts              # Catalogo offline alimenti base, porzioni CREA, IG e allergeni
+│   ├── hooks/
+│   │   ├── useNutriData.ts              # Stato locale + sync opzionale Firestore, export/cancellazione GDPR
+│   │   ├── useOnlineStatus.ts           # Rilevamento connettività online/offline
+│   │   └── usePWAInstall.ts             # Gestione prompt di installazione PWA
+│   ├── services/
+│   │   ├── deterministicEngine.ts       # Motore nutrizionale locale 100% deterministico (zero-AI)
+│   │   ├── energyCalculator.ts          # Calcolo fabbisogno calorico/proteico (Mifflin-St Jeor / LARN)
+│   │   ├── profileCapabilities.ts       # Adattamento dinamico sezioni e metriche in base agli obiettivi
+│   │   ├── api.ts                       # Client Open Food Facts Italia con cache offline e fallback
+│   │   ├── firestoreSync.ts             # Persistenza tipizzata e validata su Cloud Firestore
+│   │   └── weeklyPlanEngine.ts          # Motore predisposto per la generazione di piani settimanali CREA
+│   ├── types/
+│   │   └── nutrition.ts                 # Modelli TypeScript allineati a firebase-blueprint.json
+│   ├── firebase.ts                      # Inizializzazione Firebase Auth/Firestore + cache offline
+│   ├── App.tsx                          # Shell responsive (Bottom Bar ≤ 5 tab su mobile + header desktop)
+│   └── index.css                        # Tailwind CSS v4, token cromatici, alto contrasto e @media print
+├── server.ts                            # Server Express leggero (Vite middleware in dev + static dist + /api/health)
+├── firebase-blueprint.json              # Schema canonico delle collezioni Firestore
+├── firestore.rules                      # Regole di sicurezza Zero-Trust verificate con ESLint
+├── firestore.rules.test.ts              # Test di sicurezza sulle regole Firestore
+├── security_spec.md                     # Specifica di sicurezza e casi di test "Dirty Dozen"
+├── PRIVACY_AND_CLINICAL_COMPLIANCE.md   # Conformità GDPR e perimetro non-medico MDR
+├── LICENSES.md                          # Licenze software Open Source e fonti nutrizionali
+├── render.yaml                          # Blueprint deploy gratuito su Render.com
+├── vite.config.ts                       # Configurazione Vite + vite-plugin-pwa (Workbox)
+└── .env.example                         # Variabili d'ambiente opzionali
 ```
+
+---
 
 ## Avvio Locale e Distribuzione Gratuita
 
 ### 1. Requisiti
-- Node.js `>= 22`
-- Progetto Firebase gratuito (piano Spark) con **Authentication (Google)** e **Cloud Firestore** attivi
-- Chiave `GEMINI_API_KEY` configurata lato server
+- **Node.js `>= 22`**
+- **Nessuna chiave API AI necessaria**
+- *(Opzionale)* Progetto **Firebase gratuito (piano Spark)** con **Authentication (Google)** e **Cloud Firestore** se si desidera la sincronizzazione cloud multi-dispositivo
 
-### 2. Installazione e Avvio
+### 2. Installazione e Avvio in Locale
 ```bash
 npm install
 cp .env.example .env
-# Inserisci GEMINI_API_KEY in .env e configura firebase-applet-config.json
 npm run dev
 ```
+L'app sarà disponibile su `http://localhost:3000`.
 
-### 3. Build di Produzione
+### 3. Verifiche e Build di Produzione
 ```bash
-npm run build
-npm run start
+npm run lint        # Verifica TypeScript (tsc --noEmit)
+npm run lint:rules  # Verifica regole di sicurezza Firestore (ESLint)
+npm run build       # Compila il bundle PWA in dist/
+npm run start       # Avvia il server Node di produzione
 ```
 
-### 4. Automazione e Deploy Diretto da GitHub (Gratuito)
-Il repository include già tutti i file pronti per GitHub:
-- **`.github/workflows/ci.yml`**: verifica automaticamente TypeScript, regole di sicurezza Firestore (`eslint`) e build PWA a ogni push su `main`.
-- **`.github/workflows/deploy-pages.yml`**: pubblica direttamente la PWA su **GitHub Pages** (*Settings → Pages → Source: GitHub Actions*). Su GitHub Pages funzionano subito Firebase Auth/Firestore, scanner Open Food Facts (fallback diretto), tabelle offline, diario e grafici glicemici. Per abilitare anche la Chat AI su GitHub Pages, imposta la variabile repository `VITE_API_BASE_URL` con l'URL del backend gratuito.
-- **`render.yaml` (Consigliato per App Completa 100% Free)**: su [Render.com](https://render.com) clicca **New → Blueprint**, seleziona il repository GitHub e inserisci `GEMINI_API_KEY`: pubblica insieme frontend PWA + server Express + Chat AI con HTTPS automatico e deploy continuo a ogni push.
-- **Database & Auth**: Firebase Spark Plan (gratuito) — applicare `firestore.rules` tramite `firebase deploy --only firestore:rules`.
-- **Licenze e Privacy**: consulta `LICENSES.md` e `PRIVACY_AND_CLINICAL_COMPLIANCE.md` prima della diffusione pubblica.
+### 4. Deploy Gratuito da GitHub
+- **GitHub Pages (Consigliato — 100% Statico e Gratuito)**: il workflow `.github/workflows/deploy-pages.yml` compila e pubblica automaticamente l'intera PWA su GitHub Pages (*Settings → Pages → Source: GitHub Actions*). Poiché NutriSenso è 100% deterministica lato client, **tutte le funzionalità** (guida offline, diario, calcolatore kcal, scanner Open Food Facts, glicemia, pressione, report PDF e sync Firebase opzionale) funzionano integralmente senza alcun server backend.
+- **Continuous Integration**: `.github/workflows/ci.yml` esegue automaticamente `npm run lint`, `npm run lint:rules` e `npm run build` a ogni push o pull request.
+- **Render.com (`render.yaml`)**: deploy alternativo con server Node gratuito (`New → Blueprint` selezionando il repository).
+- **Regole Firestore**: se utilizzi il tuo progetto Firebase, applica `firestore.rules` con `firebase deploy --only firestore:rules`.
+
+---
+
+## Fonti Scientifiche Ufficiali e Avviso Non-Medico
+
+I contenuti educativi, le soglie informative e le porzioni di riferimento di NutriSenso si ispirano a fonti scientifiche istituzionali:
+- **CREA** — *Linee Guida per una Sana Alimentazione* (Revisione 2018)
+- **SINU** — *LARN (Livelli di Assunzione di Riferimento di Nutrienti ed Energia)*
+- **SID / AMD** — *Standard Italiani per la Cura del Diabete Mellito*
+- **ESH / SIIA** — *Linee Guida per la Gestione dell'Ipertensione Arteriosa*
+- **ESC / EAS** — *Linee Guida per la Gestione delle Dislipidemie*
+- **Open Food Facts Italia** (licenza ODbL 1.0) e valori medi di pubblico dominio **USDA FoodData Central** (CC0 1.0)
+
+> **Avviso importante (Reg. UE 2017/745 — MDR)**: NutriSenso è uno strumento di educazione alimentare e auto-monitoraggio personale; **non è un dispositivo medico**, non formula diagnosi e non calcola dosi di insulina o terapie farmacologiche. Per decisioni cliniche o in presenza di allergie gravi fare sempre riferimento al proprio medico e all'etichetta fisica del prodotto. Consulta [`PRIVACY_AND_CLINICAL_COMPLIANCE.md`](./PRIVACY_AND_CLINICAL_COMPLIANCE.md) e [`LICENSES.md`](./LICENSES.md).

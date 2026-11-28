@@ -1,13 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
-  BookOpen,
   HeartPulse,
+  Home,
+  MessageCircle,
   ScanBarcode,
   User as UserIcon,
   Utensils,
 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { HomeDashboard } from './components/HomeDashboard';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { VisualDiary } from './components/VisualDiary';
 import { ScannerAndFoods } from './components/ScannerAndFoods';
@@ -29,25 +31,25 @@ import type { NavTab, OpenFoodFactsProduct } from './types/nutrition';
 const LARGE_TEXT_KEY = 'nutrisenso_large_text_v1';
 const HIGH_CONTRAST_KEY = 'nutrisenso_high_contrast_v1';
 
-const NAV_ITEMS: Array<{
-  id: NavTab;
+interface NavActionItem {
+  key: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
-}> = [
-  { id: 'chat', label: 'Guida', icon: BookOpen },
-  { id: 'diario', label: 'Diario', icon: Utensils },
-  { id: 'scanner', label: 'Scanner', icon: ScanBarcode },
-  { id: 'glicemia', label: 'Glicemia', icon: Activity },
-  { id: 'pressione', label: 'Pressione', icon: HeartPulse },
-  { id: 'profilo', label: 'Profilo', icon: UserIcon },
-];
+  isActive: boolean;
+  onSelect: () => void;
+}
 
 function NutriSensoShell() {
-  const [activeTab, setActiveTab] = useState<NavTab>('chat');
+  const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [diarySection, setDiarySection] = useState<'pasti' | 'piano'>('pasti');
+  const [autoOpenMealComposer, setAutoOpenMealComposer] = useState(false);
+  const [returnToPlanner, setReturnToPlanner] = useState(false);
   const [showDoctorReport, setShowDoctorReport] = useState(false);
   const [pendingProductForChat, setPendingProductForChat] = useState<OpenFoodFactsProduct | null>(
     null,
   );
+  const [pendingQuickQuestion, setPendingQuickQuestion] = useState<string | null>(null);
+
   const [largeText, setLargeText] = useState<boolean>(() => {
     try {
       return localStorage.getItem(LARGE_TEXT_KEY) === 'true';
@@ -94,6 +96,11 @@ function NutriSensoShell() {
     }
   }, [highContrast]);
 
+  // Reset page scroll cleanly to top whenever switching sections
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [activeTab]);
+
   const toggleLargeText = () => setLargeText((prev) => !prev);
   const toggleHighContrast = () => setHighContrast((prev) => !prev);
 
@@ -111,6 +118,7 @@ function NutriSensoShell() {
     scannedProducts,
     onboardingCompleted,
     waterGlassesToday,
+    customFoods,
     loginGoogle,
     logout,
     updateProfile,
@@ -118,7 +126,10 @@ function NutriSensoShell() {
     completeOnboarding,
     incrementWaterGlass,
     decrementWaterGlass,
+    addCustomFood,
+    removeCustomFood,
     addMeal,
+    updateMeal,
     removeMeal,
     addGlucoseReading,
     removeGlucoseReading,
@@ -135,36 +146,24 @@ function NutriSensoShell() {
     [profile, energyProfile.enabled],
   );
 
+  const hasAnyClinicalTracker = capabilities.showGlycemia || capabilities.showBloodPressure;
   const bothClinicalTrackersActive =
     capabilities.showGlycemia && capabilities.showBloodPressure;
 
-  const desktopNavItems = useMemo(
-    () =>
-      NAV_ITEMS.filter((item) => {
-        if (item.id === 'glicemia') return capabilities.showGlycemia;
-        if (item.id === 'pressione') return capabilities.showBloodPressure;
-        return true;
-      }),
-    [capabilities.showGlycemia, capabilities.showBloodPressure],
-  );
-
-  // Mobile bottom bar stays spacious (4 or 5 buttons max):
-  // when both Glicemia & Pressione are active, combines them under "Misure" with a prominent top switcher.
-  const mobileNavItems = useMemo(() => {
-    if (!bothClinicalTrackersActive) {
-      return desktopNavItems.map((item) => ({
-        key: item.id,
-        label: item.label,
-        icon: item.icon,
-        isActive: activeTab === item.id,
-        onSelect: () => setActiveTab(item.id),
-      }));
-    }
-    return [
+  // Desktop Top Navigation (always 5 or 6 crisp single-line links)
+  const desktopNavItems = useMemo<NavActionItem[]>(() => {
+    const items: NavActionItem[] = [
+      {
+        key: 'home',
+        label: 'Oggi',
+        icon: Home,
+        isActive: activeTab === 'home',
+        onSelect: () => setActiveTab('home'),
+      },
       {
         key: 'chat',
         label: 'Guida',
-        icon: BookOpen,
+        icon: MessageCircle,
         isActive: activeTab === 'chat',
         onSelect: () => setActiveTab('chat'),
       },
@@ -182,7 +181,10 @@ function NutriSensoShell() {
         isActive: activeTab === 'scanner',
         onSelect: () => setActiveTab('scanner'),
       },
-      {
+    ];
+
+    if (bothClinicalTrackersActive) {
+      items.push({
         key: 'misure',
         label: 'Misure',
         icon: HeartPulse,
@@ -192,7 +194,100 @@ function NutriSensoShell() {
             setActiveTab('glicemia');
           }
         },
+      });
+    } else if (capabilities.showGlycemia) {
+      items.push({
+        key: 'glicemia',
+        label: 'Glicemia',
+        icon: Activity,
+        isActive: activeTab === 'glicemia',
+        onSelect: () => setActiveTab('glicemia'),
+      });
+    } else if (capabilities.showBloodPressure) {
+      items.push({
+        key: 'pressione',
+        label: 'Pressione',
+        icon: HeartPulse,
+        isActive: activeTab === 'pressione',
+        onSelect: () => setActiveTab('pressione'),
+      });
+    }
+
+    items.push({
+      key: 'profilo',
+      label: 'Profilo',
+      icon: UserIcon,
+      isActive: activeTab === 'profilo',
+      onSelect: () => setActiveTab('profilo'),
+    });
+
+    return items;
+  }, [
+    activeTab,
+    bothClinicalTrackersActive,
+    capabilities.showBloodPressure,
+    capabilities.showGlycemia,
+  ]);
+
+  // Mobile Bottom Bar stays spacious (always strictly 5 tabs):
+  // - When no clinical trackers are active: Oggi · Guida · Diario · Scanner · Profilo
+  // - When Glicemia/Pressione is active: Oggi (with top [Oggi | Guida] switcher) · Diario · Scanner · Misure/Glicemia/Pressione · Profilo
+  const mobileNavItems = useMemo<NavActionItem[]>(() => {
+    if (!hasAnyClinicalTracker) {
+      return desktopNavItems;
+    }
+
+    const clinicalItem: NavActionItem = bothClinicalTrackersActive
+      ? {
+          key: 'misure',
+          label: 'Misure',
+          icon: HeartPulse,
+          isActive: activeTab === 'glicemia' || activeTab === 'pressione',
+          onSelect: () => {
+            if (activeTab !== 'glicemia' && activeTab !== 'pressione') {
+              setActiveTab('glicemia');
+            }
+          },
+        }
+      : capabilities.showGlycemia
+        ? {
+            key: 'glicemia',
+            label: 'Glicemia',
+            icon: Activity,
+            isActive: activeTab === 'glicemia',
+            onSelect: () => setActiveTab('glicemia'),
+          }
+        : {
+            key: 'pressione',
+            label: 'Pressione',
+            icon: HeartPulse,
+            isActive: activeTab === 'pressione',
+            onSelect: () => setActiveTab('pressione'),
+          };
+
+    return [
+      {
+        key: 'home',
+        label: 'Oggi',
+        icon: Home,
+        isActive: activeTab === 'home' || activeTab === 'chat',
+        onSelect: () => setActiveTab('home'),
       },
+      {
+        key: 'diario',
+        label: 'Diario',
+        icon: Utensils,
+        isActive: activeTab === 'diario',
+        onSelect: () => setActiveTab('diario'),
+      },
+      {
+        key: 'scanner',
+        label: 'Scanner',
+        icon: ScanBarcode,
+        isActive: activeTab === 'scanner',
+        onSelect: () => setActiveTab('scanner'),
+      },
+      clinicalItem,
       {
         key: 'profilo',
         label: 'Profilo',
@@ -201,13 +296,19 @@ function NutriSensoShell() {
         onSelect: () => setActiveTab('profilo'),
       },
     ];
-  }, [activeTab, bothClinicalTrackersActive, desktopNavItems]);
+  }, [
+    activeTab,
+    bothClinicalTrackersActive,
+    capabilities.showGlycemia,
+    desktopNavItems,
+    hasAnyClinicalTracker,
+  ]);
 
   useEffect(() => {
     if (activeTab === 'glicemia' && !capabilities.showGlycemia) {
-      setActiveTab(capabilities.showBloodPressure ? 'pressione' : 'chat');
+      setActiveTab(capabilities.showBloodPressure ? 'pressione' : 'home');
     } else if (activeTab === 'pressione' && !capabilities.showBloodPressure) {
-      setActiveTab(capabilities.showGlycemia ? 'glicemia' : 'chat');
+      setActiveTab(capabilities.showGlycemia ? 'glicemia' : 'home');
     }
   }, [activeTab, capabilities.showGlycemia, capabilities.showBloodPressure]);
 
@@ -228,6 +329,22 @@ function NutriSensoShell() {
     setActiveTab('chat');
   };
 
+  const handleAskQuickQuestion = (question: string) => {
+    setPendingQuickQuestion(question);
+    setActiveTab('chat');
+  };
+
+  const handleOpenProfileFromPlanner = () => {
+    setReturnToPlanner(true);
+    setActiveTab('profilo');
+  };
+
+  const handleReturnToPlanner = () => {
+    setReturnToPlanner(false);
+    setDiarySection('piano');
+    setActiveTab('diario');
+  };
+
   return (
     <div className="min-h-dvh bg-[#FAF7F2] text-[#1F2922] flex flex-col">
       {/* Warm Mediterranean Top Bar (Strict 3-Zone Contract) */}
@@ -236,7 +353,7 @@ function NutriSensoShell() {
           {/* Zone 1: Single-element Brand Wordmark */}
           <button
             type="button"
-            onClick={() => setActiveTab('chat')}
+            onClick={() => setActiveTab('home')}
             className="font-editorial text-xl font-semibold tracking-tight text-[#1F2922] whitespace-nowrap shrink-0 flex items-center gap-2"
           >
             <span className="w-2.5 h-2.5 rounded-full bg-[#C4652D]" aria-hidden="true" />
@@ -248,23 +365,20 @@ function NutriSensoShell() {
             aria-label="Navigazione principale"
             className="hidden md:flex items-center gap-6 text-sm font-medium"
           >
-            {desktopNavItems.map((item) => {
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
-                    active
-                      ? 'text-[#1E6B4B] border-[#1E6B4B]'
-                      : 'text-[#56645B] border-transparent hover:text-[#1F2922]'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
+            {desktopNavItems.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                onClick={item.onSelect}
+                className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+                  item.isActive
+                    ? 'text-[#1E6B4B] border-[#1E6B4B]'
+                    : 'text-[#56645B] border-transparent hover:text-[#1F2922]'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
           </nav>
 
           {/* Zone 3: Single Primary Action */}
@@ -292,17 +406,47 @@ function NutriSensoShell() {
 
       {/* Main Responsive Content Workspace */}
       <main
-        className={`flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-5 pb-24 md:pb-10 ${
+        className={`flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-4 md:pt-5 pb-24 md:pb-8 ${
           showDoctorReport ? 'no-print' : ''
         }`}
       >
+        {/* Mobile 1-Tap Switcher between Oggi & Guida Chat when clinical tracker takes a bottom-bar slot */}
+        {hasAnyClinicalTracker && (activeTab === 'home' || activeTab === 'chat') && (
+          <div className="md:hidden mb-4 inline-flex p-1 bg-[#EFE8DC] rounded-xl">
+            <button
+              type="button"
+              onClick={() => setActiveTab('home')}
+              className={`min-h-[42px] px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
+                activeTab === 'home'
+                  ? 'bg-white text-[#14241B] shadow-xs'
+                  : 'text-[#526358] hover:text-[#14241B]'
+              }`}
+            >
+              <Home className="w-4 h-4" />
+              <span>Oggi</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('chat')}
+              className={`min-h-[42px] px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
+                activeTab === 'chat'
+                  ? 'bg-white text-[#14241B] shadow-xs'
+                  : 'text-[#526358] hover:text-[#14241B]'
+              }`}
+            >
+              <MessageCircle className="w-4 h-4" />
+              <span>Guida chat</span>
+            </button>
+          </div>
+        )}
+
         {/* Convenient Segmented Switcher when both Glicemia and Pressione are active */}
         {bothClinicalTrackersActive && (activeTab === 'glicemia' || activeTab === 'pressione') && (
           <div className="mb-5 inline-flex p-1 bg-[#EFE8DC] rounded-xl">
             <button
               type="button"
               onClick={() => setActiveTab('glicemia')}
-              className={`min-h-[42px] px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 transition-colors ${
+              className={`min-h-[42px] px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
                 activeTab === 'glicemia'
                   ? 'bg-white text-[#14241B] shadow-xs'
                   : 'text-[#526358] hover:text-[#14241B]'
@@ -314,7 +458,7 @@ function NutriSensoShell() {
             <button
               type="button"
               onClick={() => setActiveTab('pressione')}
-              className={`min-h-[42px] px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 transition-colors ${
+              className={`min-h-[42px] px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
                 activeTab === 'pressione'
                   ? 'bg-white text-[#14241B] shadow-xs'
                   : 'text-[#526358] hover:text-[#14241B]'
@@ -326,7 +470,7 @@ function NutriSensoShell() {
           </div>
         )}
 
-        {activeTab === 'chat' && (
+        {activeTab === 'home' && (
           <div className="space-y-5">
             {!onboardingCompleted && (
               <QuickOnboardingCard
@@ -338,28 +482,50 @@ function NutriSensoShell() {
                 onComplete={completeOnboarding}
               />
             )}
-            <ChatWorkspace
+            <HomeDashboard
               profile={profile}
               energyProfile={energyProfile}
               mealNutritionMap={mealNutritionMap}
-              messages={chatMessages}
               meals={meals}
               glucoseReadings={glucoseReadings}
               bloodPressureReadings={bloodPressureReadings}
               waterGlassesToday={waterGlassesToday}
-              pendingProduct={pendingProductForChat}
               largeText={largeText}
               onToggleLargeText={toggleLargeText}
-              onToggleFocusModule={handleToggleFocusModule}
-              onResetWellness={handleResetWellness}
               onIncrementWater={incrementWaterGlass}
               onDecrementWater={decrementWaterGlass}
               onOpenDoctorReport={() => setShowDoctorReport(true)}
-              onClearPendingProduct={() => setPendingProductForChat(null)}
-              onAddMessage={addChatMessage}
-              onNavigate={setActiveTab}
+              onAskQuickQuestion={handleAskQuickQuestion}
+              onQuickLogMeal={() => {
+                setReturnToPlanner(false);
+                setDiarySection('pasti');
+                setAutoOpenMealComposer(true);
+                setActiveTab('diario');
+              }}
+              onNavigate={(tab) => {
+                setReturnToPlanner(false);
+                setActiveTab(tab);
+              }}
             />
           </div>
+        )}
+
+        {activeTab === 'chat' && (
+          <ChatWorkspace
+            profile={profile}
+            energyProfile={energyProfile}
+            mealNutritionMap={mealNutritionMap}
+            messages={chatMessages}
+            meals={meals}
+            glucoseReadings={glucoseReadings}
+            bloodPressureReadings={bloodPressureReadings}
+            pendingProduct={pendingProductForChat}
+            pendingQuickQuestion={pendingQuickQuestion}
+            onClearPendingProduct={() => setPendingProductForChat(null)}
+            onClearPendingQuickQuestion={() => setPendingQuickQuestion(null)}
+            onAddMessage={addChatMessage}
+            onNavigate={setActiveTab}
+          />
         )}
 
         {activeTab === 'diario' && (
@@ -368,15 +534,27 @@ function NutriSensoShell() {
             energyProfile={energyProfile}
             mealNutritionMap={mealNutritionMap}
             meals={meals}
+            customFoods={customFoods}
+            initialSection={diarySection}
+            autoOpenComposer={autoOpenMealComposer}
+            onConsumedAutoOpen={() => setAutoOpenMealComposer(false)}
             onAddMeal={addMeal}
+            onUpdateMeal={updateMeal}
             onDeleteMeal={removeMeal}
-            onOpenProfile={() => setActiveTab('profilo')}
+            onAddCustomFood={addCustomFood}
+            onRemoveCustomFood={removeCustomFood}
+            onOpenProfileFromPlanner={handleOpenProfileFromPlanner}
+            onOpenProfile={() => {
+              setReturnToPlanner(false);
+              setActiveTab('profilo');
+            }}
           />
         )}
 
         {activeTab === 'scanner' && (
           <ScannerAndFoods
             profile={profile}
+            customFoods={customFoods}
             scannedHistory={scannedProducts}
             onRecordScan={recordScannedProduct}
             onSendProductToChat={handleSendProductToChat}
@@ -427,20 +605,18 @@ function NutriSensoShell() {
             onOpenDoctorReport={() => setShowDoctorReport(true)}
             onExportData={exportAllUserData}
             onEraseAllData={eraseAllUserData}
+            returnLabel={returnToPlanner ? 'Torna al Piano settimanale LARN' : undefined}
+            onReturn={returnToPlanner ? handleReturnToPlanner : undefined}
           />
         )}
       </main>
 
-      {/* Mobile Fixed Bottom Tab Bar (Always spacious: 4 or 5 tabs max) */}
+      {/* Mobile Fixed Bottom Tab Bar (Always spacious: strictly 5 tabs) */}
       <nav
         aria-label="Navigazione mobile"
         className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#FFFDF9]/95 backdrop-blur-md border-t border-[#E8DFD1] pb-safe"
       >
-        <div
-          className={`grid h-16 items-center ${
-            mobileNavItems.length === 4 ? 'grid-cols-4' : 'grid-cols-5'
-          }`}
-        >
+        <div className="grid grid-cols-5 h-16 items-center">
           {mobileNavItems.map((item) => {
             const Icon = item.icon;
             return (

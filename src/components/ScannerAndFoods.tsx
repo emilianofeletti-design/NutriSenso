@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -22,12 +22,14 @@ import {
 } from '../data/italianFoods';
 import { lookupBarcodeOpenFoodFacts, searchOpenFoodFacts } from '../services/api';
 import { calculateFoodKcalPer100g } from '../services/energyCalculator';
+import { creaFoodToInspectableProduct, searchItalianFoods } from '../services/foodSearch';
 import { getProfileCapabilities } from '../services/profileCapabilities';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import type {
   CreaFoodItem,
   MealEntry,
   MealNutritionExtra,
+  MealType,
   OpenFoodFactsProduct,
   ScannedProductRecord,
   UserProfile,
@@ -35,6 +37,7 @@ import type {
 
 interface ScannerAndFoodsProps {
   profile: UserProfile;
+  customFoods?: CreaFoodItem[];
   scannedHistory: ScannedProductRecord[];
   onRecordScan: (
     product: OpenFoodFactsProduct,
@@ -47,15 +50,31 @@ interface ScannerAndFoodsProps {
   ) => Promise<MealEntry>;
 }
 
+const SCANNER_MEAL_TYPES: Array<{ id: MealType; label: string }> = [
+  { id: 'colazione', label: 'Colazione' },
+  { id: 'pranzo', label: 'Pranzo' },
+  { id: 'cena', label: 'Cena' },
+  { id: 'spuntino', label: 'Spuntino' },
+];
+
+function getDefaultMealTypeByHour(): MealType {
+  const h = new Date().getHours();
+  if (h < 11) return 'colazione';
+  if (h < 15) return 'pranzo';
+  if (h < 19) return 'spuntino';
+  return 'cena';
+}
+
 const CREA_CATEGORIES = [
   'Tutte',
-  'Cereali integrali e Pasta',
-  'Legumi',
   'Verdure e Ortaggi',
   'Frutta fresca',
+  'Cereali integrali e Pasta',
+  'Legumi',
   'Pesce e Proteine',
   'Latte e Derivati',
   'Olio e Frutta secca',
+  'Dolci, Condimenti e Bevande',
 ] as const;
 
 type TrafficLightLevel = 'verde' | 'ambra' | 'rosso';
@@ -150,6 +169,7 @@ function computeProductTrafficLight(
 
 export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
   profile,
+  customFoods = [],
   scannedHistory,
   onRecordScan,
   onSendProductToChat,
@@ -165,6 +185,7 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
   const [searchResults, setSearchResults] = useState<OpenFoodFactsProduct[]>([]);
   const [activeProduct, setActiveProduct] = useState<OpenFoodFactsProduct | null>(null);
   const [portionGrams, setPortionGrams] = useState(100);
+  const [logMealType, setLogMealType] = useState<MealType>(() => getDefaultMealTypeByHour());
   const [isLoadingProduct, setIsLoadingProduct] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const [scannerError, setScannerError] = useState<string | null>(null);
@@ -174,6 +195,16 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
   // Offline CREA tables state
   const [creaSearch, setCreaSearch] = useState('');
   const [creaCategory, setCreaCategory] = useState<(typeof CREA_CATEGORIES)[number]>('Tutte');
+  const [visibleCreaCount, setVisibleCreaCount] = useState(40);
+
+  useEffect(() => {
+    setVisibleCreaCount(40);
+  }, [creaSearch, creaCategory]);
+
+  const combinedLocalFoods = useMemo(
+    () => [...customFoods, ...OFFLINE_CREA_FOODS],
+    [customFoods],
+  );
 
   const scannerInstanceRef = useRef<{ stop: () => Promise<void>; clear: () => void } | null>(null);
 
@@ -253,6 +284,20 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
     }
   };
 
+  const instantLocalSearchMatches = useMemo(() => {
+    if (searchQuery.trim().length < 2) return [];
+    return searchItalianFoods(searchQuery, combinedLocalFoods, { limit: 6 });
+  }, [searchQuery, combinedLocalFoods]);
+
+  const handleSelectLocalFoodForInspection = (food: CreaFoodItem) => {
+    const product = creaFoodToInspectableProduct(food);
+    setScannerError(null);
+    setLoggedToast(null);
+    setActiveProduct(product);
+    setPortionGrams(food.creaPortionGrams);
+    setSubTab('scanner');
+  };
+
   const handleOffSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (searchQuery.trim().length < 2) return;
@@ -261,11 +306,13 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
     try {
       const items = await searchOpenFoodFacts(searchQuery);
       setSearchResults(items);
-      if (items.length === 0) {
-        setScannerError('Nessun prodotto trovato su Open Food Facts Italia per questa ricerca.');
+      if (items.length === 0 && instantLocalSearchMatches.length === 0) {
+        setScannerError('Nessun alimento o prodotto confezionato trovato per questa ricerca.');
       }
     } catch (err) {
-      setScannerError(err instanceof Error ? err.message : 'Errore durante la ricerca.');
+      if (instantLocalSearchMatches.length === 0) {
+        setScannerError(err instanceof Error ? err.message : 'Errore durante la ricerca.');
+      }
     } finally {
       setIsSearching(false);
     }
@@ -294,11 +341,15 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
             ? 'proteine'
             : 'cereali_integrali';
 
+    const isLocalCatalogFood = activeProduct.barcode.startsWith('CREA-');
+
     await onLogProductAsMeal(
       {
-        title: `${activeProduct.name}${activeProduct.brand ? ` (${activeProduct.brand})` : ''} — ${portionGrams}g`,
-        mealType: 'spuntino',
-        notes: `Scansionato via Open Food Facts (EAN ${activeProduct.barcode}).`,
+        title: `${activeProduct.name}${!isLocalCatalogFood && activeProduct.brand ? ` (${activeProduct.brand})` : ''} — ${portionGrams}g`,
+        mealType: logMealType,
+        notes: isLocalCatalogFood
+          ? 'Aggiunto dal catalogo italiano offline CREA/BDA.'
+          : `Scansionato via Open Food Facts (EAN ${activeProduct.barcode}).`,
         imageDataUrl: '',
         qualityTier:
           activeProduct.novaGroup <= 2
@@ -323,12 +374,16 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
         aiInsight:
           activeProduct.novaGroup === 4
             ? 'Prodotto ultra-processato (NOVA 4): ideale abbinarlo a una fonte di fibre fresche o consumarlo occasionalmente.'
-            : 'Registrato da etichetta Open Food Facts con conteggio carboidrati verificato.',
+            : isLocalCatalogFood
+              ? 'Registrato dal catalogo italiano CREA/BDA con porzione e valori verificati.'
+              : 'Registrato da etichetta Open Food Facts con conteggio carboidrati verificato.',
         eatenAt: new Date().toISOString(),
       },
       { kcal, proteinGrams: protein, fatGrams: fat },
     );
-    setLoggedToast('Prodotto salvato nel tuo diario alimentare.');
+    const mealLabel =
+      SCANNER_MEAL_TYPES.find((t) => t.id === logMealType)?.label.toLowerCase() || logMealType;
+    setLoggedToast(`Salvato nel diario come ${mealLabel} (${portionGrams}g).`);
   };
 
   const activeAlerts = activeProduct
@@ -340,16 +395,14 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
       ? computeProductTrafficLight(activeProduct, activeAlerts, profile)
       : null;
 
-  const filteredCreaFoods = OFFLINE_CREA_FOODS.filter((item) => {
-    const matchCategory = creaCategory === 'Tutte' || item.category === creaCategory;
-    const q = creaSearch.trim().toLowerCase();
-    const matchQuery =
-      !q ||
-      item.name.toLowerCase().includes(q) ||
-      item.category.toLowerCase().includes(q) ||
-      item.mindfulTip.toLowerCase().includes(q);
-    return matchCategory && matchQuery;
-  });
+  const filteredCreaFoods = useMemo(
+    () =>
+      searchItalianFoods(creaSearch, combinedLocalFoods, {
+        category: creaCategory,
+        includeTipFallback: true,
+      }),
+    [creaSearch, creaCategory, combinedLocalFoods],
+  );
 
   const hasUserAllergenInCrea = (food: CreaFoodItem): string[] => {
     const active = new Set(profile.allergens);
@@ -496,11 +549,16 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
               </div>
             </div>
 
-            {/* Text Search on Open Food Facts Italia */}
+            {/* Unified Food & Packaged Product Search (Local CREA/BDA + Open Food Facts Italia) */}
             <div className="bg-white rounded-3xl border border-[#E4E9E3] p-5 space-y-3.5">
-              <h2 className="text-base font-semibold text-[#14241B]">
-                Cerca su Open Food Facts Italia
-              </h2>
+              <div>
+                <h2 className="text-base font-semibold text-[#14241B]">
+                  Cerca alimento fresco o prodotto confezionato
+                </h2>
+                <p className="text-xs text-[#596B60] mt-0.5">
+                  Trova subito alimenti italiani offline (es. cetrioli, salmone, farro) o cerca prodotti di marca su Open Food Facts.
+                </p>
+              </div>
               <form onSubmit={(e) => void handleOffSearch(e)} className="flex gap-2">
                 <div className="relative flex-1">
                   <Search className="w-4 h-4 text-[#7A8A80] absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -508,7 +566,7 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Es. pasta integrale, yogurt greco, ceci…"
+                    placeholder="Es. cetrioli, pasta integrale, yogurt greco, ceci…"
                     className="w-full min-h-[44px] rounded-xl border border-[#D4DDD3] bg-[#FAFBF9] pl-10 pr-3.5 py-2 text-sm text-[#14241B] focus:outline-none focus:border-[#1E6B4B] focus:bg-white"
                   />
                 </div>
@@ -524,44 +582,83 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
               {!isOnline && (
                 <p className="text-xs text-[#B45309] flex items-center gap-1.5">
                   <WifiOff className="w-3.5 h-3.5 shrink-0" />
-                  <span>Offline: la ricerca consulta i prodotti già salvati in cache locale.</span>
+                  <span>Offline: disponibili subito gli alimenti italiani CREA/BDA e i prodotti già salvati in cache.</span>
                 </p>
               )}
 
+              {/* Instant Offline Italian CREA/BDA Matches */}
+              {instantLocalSearchMatches.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[#1E6B4B]">
+                    Alimenti italiani offline ({instantLocalSearchMatches.length})
+                  </p>
+                  <div className="divide-y divide-[#EDF1EC] rounded-2xl border border-[#E4E9E3] bg-[#FAFBF9] px-2.5">
+                    {instantLocalSearchMatches.map((food) => {
+                      const kcal100 = calculateFoodKcalPer100g(food);
+                      return (
+                        <button
+                          key={food.id}
+                          type="button"
+                          onClick={() => handleSelectLocalFoodForInspection(food)}
+                          className="w-full text-left py-2.5 px-1 hover:bg-white flex items-center justify-between gap-3 transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-[#14241B] truncate">{food.name}</p>
+                            <p className="text-xs text-[#596B60] truncate">
+                              {food.category} · Porzione {food.creaPortionLabel} · NOVA {food.novaGroup}
+                            </p>
+                          </div>
+                          <span className="text-xs font-mono tabular-nums text-[#1E6B4B] font-semibold shrink-0">
+                            {capabilities.showGlycemia
+                              ? `CHO ${food.carbsPer100g}g`
+                              : `${kcal100} kcal`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {searchResults.length > 0 && (
-                <div className="divide-y divide-[#EDF1EC] max-h-64 overflow-y-auto">
-                  {searchResults.map((p) => (
-                    <button
-                      key={`${p.barcode}-${p.name}`}
-                      type="button"
-                      onClick={() => {
-                        setActiveProduct(p);
-                        setPortionGrams(100);
-                        const alerts = evaluateProductAlerts(
-                          p,
-                          profile.allergens,
-                          profile.conditions,
-                        );
-                        void onRecordScan(p, [...alerts.critical, ...alerts.cautions]);
-                      }}
-                      className="w-full text-left py-2.5 px-1 hover:bg-[#F7FAF6] flex items-center justify-between gap-3 transition-colors"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-[#14241B] truncate">{p.name}</p>
-                        <p className="text-xs text-[#596B60] truncate">
-                          {p.brand || 'Marca n.d.'} · NOVA {p.novaGroup || 'n.d.'}
-                        </p>
-                      </div>
-                      <span className="text-xs font-mono tabular-nums text-[#14241B] shrink-0">
-                        {capabilities.showGlycemia
-                          ? `CHO ${p.carbsPer100g}g`
-                          : `${Math.round(
-                              p.kcalPer100g ||
-                                p.carbsPer100g * 4 + p.proteinPer100g * 4 + p.fatPer100g * 9,
-                            )} kcal`}
-                      </span>
-                    </button>
-                  ))}
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[#596B60]">
+                    Prodotti confezionati · Open Food Facts Italia
+                  </p>
+                  <div className="divide-y divide-[#EDF1EC] max-h-64 overflow-y-auto">
+                    {searchResults.map((p) => (
+                      <button
+                        key={`${p.barcode}-${p.name}`}
+                        type="button"
+                        onClick={() => {
+                          setActiveProduct(p);
+                          setPortionGrams(100);
+                          const alerts = evaluateProductAlerts(
+                            p,
+                            profile.allergens,
+                            profile.conditions,
+                          );
+                          void onRecordScan(p, [...alerts.critical, ...alerts.cautions]);
+                        }}
+                        className="w-full text-left py-2.5 px-1 hover:bg-[#F7FAF6] flex items-center justify-between gap-3 transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-[#14241B] truncate">{p.name}</p>
+                          <p className="text-xs text-[#596B60] truncate">
+                            {p.brand || 'Marca n.d.'} · NOVA {p.novaGroup || 'n.d.'}
+                          </p>
+                        </div>
+                        <span className="text-xs font-mono tabular-nums text-[#14241B] shrink-0">
+                          {capabilities.showGlycemia
+                            ? `CHO ${p.carbsPer100g}g`
+                            : `${Math.round(
+                                p.kcalPer100g ||
+                                  p.carbsPer100g * 4 + p.proteinPer100g * 4 + p.fatPer100g * 9,
+                              )} kcal`}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -622,7 +719,9 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
 
                   <div className="min-w-0 flex-1">
                     <p className="text-xs text-[#56645B] font-mono tabular-nums">
-                      EAN {activeProduct.barcode} · {activeProduct.source}
+                      {activeProduct.barcode.startsWith('CREA-')
+                        ? activeProduct.source
+                        : `EAN ${activeProduct.barcode} · ${activeProduct.source}`}
                     </p>
                     <h2 className="text-xl font-semibold text-[#1F2922] mt-0.5 leading-snug">
                       {activeProduct.name}
@@ -740,10 +839,14 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                   </div>
                 </div>
 
-                {/* Ingredients */}
+                {/* Ingredients / CREA Guidance */}
                 {activeProduct.ingredientsText && (
                   <div className="space-y-1">
-                    <p className="text-xs font-semibold text-[#14241B]">Lista ingredienti</p>
+                    <p className="text-xs font-semibold text-[#14241B]">
+                      {activeProduct.barcode.startsWith('CREA-')
+                        ? 'Consiglio pratico CREA'
+                        : 'Lista ingredienti'}
+                    </p>
                     <p className="text-xs text-[#4A5B50] leading-relaxed">
                       {activeProduct.ingredientsText}
                     </p>
@@ -754,8 +857,31 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                   <p className="text-xs font-medium text-[#1E6B4B]">{loggedToast}</p>
                 )}
 
+                {/* Meal Type Selector for Direct Diary Logging */}
+                <div className="space-y-1.5 pt-1">
+                  <p className="text-[11px] font-medium text-[#596B60]">
+                    In quale pasto vuoi aggiungerlo?
+                  </p>
+                  <div className="grid grid-cols-4 gap-1 p-1 bg-[#F2F5F1] rounded-xl">
+                    {SCANNER_MEAL_TYPES.map((mt) => (
+                      <button
+                        key={mt.id}
+                        type="button"
+                        onClick={() => setLogMealType(mt.id)}
+                        className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors ${
+                          logMealType === mt.id
+                            ? 'bg-white text-[#14241B] shadow-xs'
+                            : 'text-[#596B60] hover:text-[#14241B]'
+                        }`}
+                      >
+                        {mt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 {/* Actions */}
-                <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+                <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
                   <button
                     type="button"
                     onClick={() => onSendProductToChat(activeProduct)}
@@ -774,28 +900,38 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                   </button>
                 </div>
 
-                {/* Mandatory ODbL Attribution & Allergen Label Disclaimer */}
+                {/* Attribution & Allergen Label Disclaimer */}
                 <div className="pt-3 border-t border-[#EDF1EC] space-y-1.5 text-[11px] text-[#596B60] leading-relaxed">
-                  <p>
-                    <strong className="text-[#14241B]">
-                      Sicurezza allergeni (Reg. UE 1169/2011):
-                    </strong>{' '}
-                    i dati collaborativi possono variare per cambio ricetta. In caso di allergie o
-                    celiachia verifica sempre l&apos;etichetta fisica sulla confezione.
-                  </p>
-                  <p>
-                    Contiene informazioni da{' '}
-                    <a
-                      href={`https://it.openfoodfacts.org/product/${encodeURIComponent(activeProduct.barcode)}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[#1E6B4B] underline"
-                    >
-                      Open Food Facts Italia
-                    </a>
-                    , disponibili con licenza Open Database License (ODbL 1.0); immagini prodotto CC
-                    BY-SA 3.0.
-                  </p>
+                  {activeProduct.barcode.startsWith('CREA-') ? (
+                    <p>
+                      Valori nutrizionali medi per 100 g riferiti a tabelle open data (CREA / BDA /
+                      USDA FoodData Central CC0) con porzioni e frequenze delle Linee Guida per una
+                      Sana Alimentazione.
+                    </p>
+                  ) : (
+                    <>
+                      <p>
+                        <strong className="text-[#14241B]">
+                          Sicurezza allergeni (Reg. UE 1169/2011):
+                        </strong>{' '}
+                        i dati collaborativi possono variare per cambio ricetta. In caso di allergie o
+                        celiachia verifica sempre l&apos;etichetta fisica sulla confezione.
+                      </p>
+                      <p>
+                        Contiene informazioni da{' '}
+                        <a
+                          href={`https://it.openfoodfacts.org/product/${encodeURIComponent(activeProduct.barcode)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[#1E6B4B] underline"
+                        >
+                          Open Food Facts Italia
+                        </a>
+                        , disponibili con licenza Open Database License (ODbL 1.0); immagini prodotto CC
+                        BY-SA 3.0.
+                      </p>
+                    </>
+                  )}
                 </div>
               </div>
             ) : (
@@ -854,12 +990,12 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                   type="text"
                   value={creaSearch}
                   onChange={(e) => setCreaSearch(e.target.value)}
-                  placeholder="Cerca nelle tabelle CREA offline (es. farro, ceci, sgombro, noci)…"
+                  placeholder="Cerca tra gli alimenti italiani offline (es. cetrioli, salmone, farro, ceci, fragole)…"
                   className="w-full min-h-[44px] rounded-xl border border-[#D4DDD3] bg-[#FAFBF9] pl-10 pr-4 py-2 text-sm text-[#14241B] focus:outline-none focus:border-[#1E6B4B] focus:bg-white"
                 />
               </div>
               <p className="text-xs text-[#1E6B4B] font-medium whitespace-nowrap">
-                {filteredCreaFoods.length} alimenti di base disponibili offline
+                {filteredCreaFoods.length} alimenti trovati ({combinedLocalFoods.length} totali offline)
               </p>
             </div>
             <p className="text-[11px] text-[#6B7C71]">
@@ -887,7 +1023,7 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {filteredCreaFoods.map((food) => {
+            {filteredCreaFoods.slice(0, visibleCreaCount).map((food) => {
               const matchedAllergens = hasUserAllergenInCrea(food);
               const carbsPerPortion = ((food.carbsPer100g * food.creaPortionGrams) / 100).toFixed(1);
               const fiberPerPortion = ((food.fiberPer100g * food.creaPortionGrams) / 100).toFixed(1);
@@ -966,13 +1102,54 @@ export const ScannerAndFoods: React.FC<ScannerAndFoodsProps> = ({
                   </div>
 
                   <p className="text-xs text-[#4A5B50] leading-relaxed">{food.mindfulTip}</p>
-                  <p className="text-[11px] text-[#6B7C71]">
-                    Frequenza CREA: {food.frequencyCrea}
-                  </p>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <p className="text-[11px] text-[#6B7C71] min-w-0">
+                      Frequenza CREA: {food.frequencyCrea}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectLocalFoodForInspection(food)}
+                      className="shrink-0 min-h-[34px] px-3 rounded-lg border border-[#D4DDD3] bg-[#FAFBF9] hover:bg-[#EAF3ED] hover:border-[#1E6B4B]/40 text-xs font-semibold text-[#1E6B4B] transition-colors"
+                    >
+                      Calcola & aggiungi
+                    </button>
+                  </div>
                 </article>
               );
             })}
           </div>
+          {filteredCreaFoods.length > visibleCreaCount && (
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white rounded-2xl border border-[#E4E9E3] px-5 py-3.5">
+              <p className="text-xs text-[#596B60]">
+                Mostrati{' '}
+                <span className="font-mono font-semibold text-[#14241B]">
+                  {Math.min(visibleCreaCount, filteredCreaFoods.length)}
+                </span>{' '}
+                di{' '}
+                <span className="font-mono font-semibold text-[#14241B]">
+                  {filteredCreaFoods.length}
+                </span>{' '}
+                alimenti
+              </p>
+              <button
+                type="button"
+                onClick={() => setVisibleCreaCount((prev) => prev + 40)}
+                className="min-h-[40px] px-4 rounded-xl bg-[#1E6B4B] hover:bg-[#17553B] text-white text-xs font-semibold transition-colors"
+              >
+                Mostra altri alimenti (+{Math.min(40, filteredCreaFoods.length - visibleCreaCount)})
+              </button>
+            </div>
+          )}
+          {filteredCreaFoods.length === 0 && (
+            <div className="bg-white rounded-2xl border border-[#E4E9E3] p-6 text-center space-y-2">
+              <p className="text-sm font-semibold text-[#14241B]">
+                Nessun alimento trovato per &ldquo;{creaSearch}&rdquo; in questa categoria.
+              </p>
+              <p className="text-xs text-[#596B60]">
+                Prova a selezionare &ldquo;Tutte&rdquo; le categorie oppure cerca il prodotto confezionato nella scheda Scanner EAN.
+              </p>
+            </div>
+          )}
         </div>
       )}
     </div>

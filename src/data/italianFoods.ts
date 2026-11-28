@@ -1,3 +1,10 @@
+import { CATALOG_A_CEREALI_LEGUMI } from './italianFoodsCatalogA';
+import { CATALOG_B_VERDURE_FRUTTA } from './italianFoodsCatalogB';
+import { CATALOG_C_PROTEINE_LATTICINI } from './italianFoodsCatalogC';
+import { CATALOG_D_OLI_DOLCI_BEVANDE } from './italianFoodsCatalogD';
+import { CATALOG_E_PIATTI_EXTRA } from './italianFoodsCatalogE';
+import { DISH_AND_EXTRA_ITALIAN_FOODS } from './italianFoodsDishes';
+import { EXTENDED_ITALIAN_FOODS } from './italianFoodsExtended';
 import type { CreaFoodItem, OpenFoodFactsProduct } from '../types/nutrition';
 
 export interface OptionItem {
@@ -17,19 +24,118 @@ export const HEALTH_CONDITIONS: OptionItem[] = [
 ];
 
 export const ALLERGEN_CATALOG: Array<{ id: string; label: string; keywords: string[] }> = [
-  { id: 'glutine', label: 'Glutine', keywords: ['gluten', 'glutine', 'frumento', 'wheat', 'orzo', 'segale', 'farro', 'kamut', 'avena'] },
-  { id: 'lattosio', label: 'Lattosio', keywords: ['lactose', 'lattosio', 'latte', 'milk', 'panna', 'siero', 'burro', 'formaggio'] },
-  { id: 'latte', label: 'Proteine del latte', keywords: ['milk', 'latte', 'caseina', 'whey', 'latticini', 'formaggio', 'yogurt', 'burro'] },
-  { id: 'uova', label: 'Uova', keywords: ['egg', 'eggs', 'uova', 'uovo', 'albume', 'tuorlo'] },
-  { id: 'frutta_a_guscio', label: 'Frutta a guscio', keywords: ['nuts', 'tree nuts', 'noci', 'nocciole', 'mandorle', 'pistacchi', 'anacardi', 'hazelnut', 'almond', 'walnut'] },
+  {
+    id: 'glutine',
+    label: 'Glutine',
+    keywords: [
+      'gluten', 'glutine', 'frumento', 'wheat', 'orzo', 'segale', 'farro', 'kamut', 'avena',
+      'pasta', 'spaghetti', 'penne', 'lasagne', 'gnocchi', 'pane', 'panino', 'pizza',
+      'focaccia', 'piadina', 'fette biscottate', 'cracker', 'grissini', 'biscotti',
+      'cornetto', 'brioche', 'seitan', 'couscous',
+    ],
+  },
+  {
+    id: 'lattosio',
+    label: 'Lattosio',
+    keywords: [
+      'lactose', 'lattosio', 'latte', 'milk', 'panna', 'siero', 'burro', 'formaggio',
+      'mozzarella', 'ricotta', 'stracchino', 'mascarpone', 'yogurt', 'burrata', 'cappuccino',
+    ],
+  },
+  {
+    id: 'latte',
+    label: 'Proteine del latte',
+    keywords: [
+      'milk', 'latte', 'caseina', 'whey', 'latticini', 'formaggio', 'yogurt', 'burro',
+      'panna', 'mozzarella', 'ricotta', 'parmigiano', 'grana', 'pecorino', 'stracchino',
+      'gorgonzola', 'mascarpone', 'burrata', 'scamorza', 'cappuccino',
+    ],
+  },
+  {
+    id: 'uova',
+    label: 'Uova',
+    keywords: [
+      'egg', 'eggs', 'uova', 'uovo', 'albume', 'tuorlo', 'frittata', 'omelette',
+      'carbonara', 'maionese', 'meringhe', 'tiramisu', 'zabaione',
+    ],
+  },
+  {
+    id: 'frutta_a_guscio',
+    label: 'Frutta a guscio',
+    keywords: [
+      'nuts', 'tree nuts', 'noci', 'noce', 'nocciole', 'nocciola', 'mandorle', 'mandorla',
+      'pistacchi', 'pistacchio', 'anacardi', 'pinoli', 'pesto', 'pecan', 'macadamia',
+      'hazelnut', 'almond', 'walnut',
+    ],
+  },
   { id: 'arachidi', label: 'Arachidi', keywords: ['peanut', 'peanuts', 'arachidi', 'arachide'] },
-  { id: 'soia', label: 'Soia', keywords: ['soy', 'soya', 'soybeans', 'soia', 'lecitina di soia'] },
-  { id: 'pesce', label: 'Pesce', keywords: ['fish', 'pesce', 'tonno', 'salmone', 'merluzzo', 'acciughe', 'sgombro'] },
-  { id: 'crostacei', label: 'Crostacei', keywords: ['crustaceans', 'crostacei', 'gamberi', 'granchio', 'aragosta', 'scampi'] },
+  {
+    id: 'soia',
+    label: 'Soia',
+    keywords: [
+      'soy', 'soya', 'soybeans', 'soia', 'lecitina di soia',
+      'tofu', 'tempeh', 'edamame', 'miso', 'tamari', 'shoyu',
+    ],
+  },
+  {
+    id: 'pesce',
+    label: 'Pesce',
+    keywords: [
+      'fish', 'pesce', 'tonno', 'salmone', 'merluzzo', 'acciughe', 'alici', 'sgombro',
+      'sardine', 'orata', 'branzino', 'spigola', 'sogliola', 'baccala', 'trota', 'platessa',
+    ],
+  },
+  {
+    id: 'crostacei',
+    label: 'Crostacei',
+    keywords: ['crustaceans', 'crostacei', 'gamberi', 'gamberetti', 'granchio', 'aragosta', 'scampi', 'mazzancolle', 'astice'],
+  },
   { id: 'sesamo', label: 'Sesamo', keywords: ['sesame', 'sesamo', 'tahina'] },
   { id: 'sedano', label: 'Sedano', keywords: ['celery', 'sedano'] },
   { id: 'senape', label: 'Senape', keywords: ['mustard', 'senape'] },
+  {
+    id: 'molluschi',
+    label: 'Molluschi',
+    keywords: ['molluscs', 'molluschi', 'cozze', 'vongole', 'calamari', 'polpo', 'seppie', 'ostriche', 'totani', 'capesante'],
+  },
+  { id: 'lupini', label: 'Lupini', keywords: ['lupin', 'lupini', 'farina di lupini'] },
+  { id: 'solfiti', label: 'Anidride solforosa e solfiti', keywords: ['sulphites', 'sulfites', 'solfiti', 'anidride solforosa'] },
 ];
+
+function normalizeAllergenText(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+/**
+ * Word-boundary & negation-aware allergen matcher shared by Meal Evaluator and Barcode Scanner.
+ * Respects explicit "senza glutine" / "senza lattosio" and plant-based milks ("latte di soia/avena/mandorla").
+ */
+export function matchesAllergenKeywordsInText(
+  rawText: string,
+  allergenId: string,
+  keywords: string[],
+): boolean {
+  if (!rawText) return false;
+  let norm = normalizeAllergenText(rawText);
+
+  if (allergenId === 'glutine' && /\b(senza\s+glutine|gluten[\s-]*free|privo\s+di\s+glutine)\b/.test(norm)) {
+    return false;
+  }
+  if (allergenId === 'lattosio' && /\b(senza\s+lattosio|lactose[\s-]*free|delattosat[oaie]|privo\s+di\s+lattosio)\b/.test(norm)) {
+    return false;
+  }
+  if (allergenId === 'latte' || allergenId === 'lattosio') {
+    norm = norm.replace(/\blatte\s+(?:di|d['’])\s*(?:soia|avena|riso|mandorl[ae]|cocco|nocciol[ae])\b/g, 'bevanda vegetale');
+  }
+
+  return keywords.some((kw) => {
+    const escaped = normalizeAllergenText(kw).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`).test(norm);
+  });
+}
 
 export const MINDFUL_GOALS: OptionItem[] = [
   { id: 'qualita_mediterranea', label: 'Qualità Mediterranea (CREA)', description: 'Più vegetali, legumi, cereali integrali e olio EVO' },
@@ -90,6 +196,7 @@ export const OFFLINE_CREA_FOODS: CreaFoodItem[] = [
   {
     id: 'pasta_semola_integrale',
     name: 'Pasta di semola integrale (cruda)',
+    aliases: ['pasta integrale', 'spaghetti integrali', 'penne integrali'],
     category: 'Cereali integrali e Pasta',
     creaPortionGrams: 80,
     creaPortionLabel: '80 g cruda',
@@ -175,6 +282,7 @@ export const OFFLINE_CREA_FOODS: CreaFoodItem[] = [
   {
     id: 'pasta_semola_classica',
     name: 'Pasta di semola classica (cruda)',
+    aliases: ['pasta', 'spaghetti', 'penne', 'fusilli', 'rigatoni', 'maccheroni'],
     category: 'Cereali integrali e Pasta',
     creaPortionGrams: 80,
     creaPortionLabel: '80 g cruda (~180 g cotta)',
@@ -417,6 +525,7 @@ export const OFFLINE_CREA_FOODS: CreaFoodItem[] = [
   {
     id: 'branzino_orata',
     name: 'Branzino / Orata al forno',
+    aliases: ['spigola', 'branzino', 'orata', 'pesce bianco'],
     category: 'Pesce e Proteine',
     creaPortionGrams: 150,
     creaPortionLabel: '150 g filetto',
@@ -503,6 +612,7 @@ export const OFFLINE_CREA_FOODS: CreaFoodItem[] = [
   {
     id: 'parmigiano_reggiano',
     name: 'Parmigiano Reggiano DOP (stagionato 24+ mesi)',
+    aliases: ['parmigiano', 'grana', 'grana padano'],
     category: 'Latte e Derivati',
     creaPortionGrams: 30,
     creaPortionLabel: '30 g (o 10 g grattugiato)',
@@ -511,6 +621,7 @@ export const OFFLINE_CREA_FOODS: CreaFoodItem[] = [
     fiberPer100g: 0.0,
     proteinPer100g: 32.4,
     fatPer100g: 28.4,
+    saltPer100g: 1.6,
     glycemicIndex: 0,
     novaGroup: 3,
     allergens: ['latte'],
@@ -538,6 +649,7 @@ export const OFFLINE_CREA_FOODS: CreaFoodItem[] = [
   {
     id: 'olio_evo',
     name: 'Olio Extravergine di Oliva (EVO)',
+    aliases: ['olio evo', 'olio extravergine', 'olio d oliva', 'evo'],
     category: 'Olio e Frutta secca',
     creaPortionGrams: 10,
     creaPortionLabel: '10 g (1 cucchiaio)',
@@ -586,6 +698,13 @@ export const OFFLINE_CREA_FOODS: CreaFoodItem[] = [
     frequencyCrea: '1 porzione al giorno',
     mindfulTip: 'Ricche di vitamina E, magnesio e fibre: masticarle lentamente calma la fame nervosa.',
   },
+  ...EXTENDED_ITALIAN_FOODS,
+  ...DISH_AND_EXTRA_ITALIAN_FOODS,
+  ...CATALOG_A_CEREALI_LEGUMI,
+  ...CATALOG_B_VERDURE_FRUTTA,
+  ...CATALOG_C_PROTEINE_LATTICINI,
+  ...CATALOG_D_OLI_DOLCI_BEVANDE,
+  ...CATALOG_E_PIATTI_EXTRA,
 ];
 
 /**
@@ -729,14 +848,13 @@ export function evaluateProductAlerts(
   const critical: string[] = [];
   const cautions: string[] = [];
 
-  const haystack = [
+  const ingredientsHaystack = [
     product.name,
     product.ingredientsText || '',
-    ...product.allergens,
-    ...(product.traces || []),
-  ]
-    .join(' ')
-    .toLowerCase();
+  ].join(' ');
+  const isExplicitLactoseFree = /\b(senza\s+lattosio|lactose[\s-]*free|delattosat[oaie]|privo\s+di\s+lattosio)\b/i.test(
+    normalizeAllergenText(ingredientsHaystack),
+  );
 
   const hasCeliachia = userConditions.includes('celiachia');
   const activeAllergens = new Set(userAllergens);
@@ -745,13 +863,21 @@ export function evaluateProductAlerts(
   for (const allergenId of activeAllergens) {
     const def = ALLERGEN_CATALOG.find((a) => a.id === allergenId);
     if (!def) continue;
-    const matchedDirect = product.allergens.some((tag) =>
-      def.keywords.some((kw) => tag.toLowerCase().includes(kw)),
+    const matchedDirect =
+      !(allergenId === 'lattosio' && isExplicitLactoseFree) &&
+      product.allergens.some((tag) =>
+        matchesAllergenKeywordsInText(tag, allergenId, def.keywords),
+      );
+    const matchedTrace =
+      !(allergenId === 'lattosio' && isExplicitLactoseFree) &&
+      (product.traces || []).some((tag) =>
+        matchesAllergenKeywordsInText(tag, allergenId, def.keywords),
+      );
+    const matchedIngredients = matchesAllergenKeywordsInText(
+      ingredientsHaystack,
+      allergenId,
+      def.keywords,
     );
-    const matchedTrace = (product.traces || []).some((tag) =>
-      def.keywords.some((kw) => tag.toLowerCase().includes(kw)),
-    );
-    const matchedIngredients = def.keywords.some((kw) => haystack.includes(kw));
 
     if (matchedDirect || matchedIngredients) {
       critical.push(`Allergene rilevato: ${def.label}`);

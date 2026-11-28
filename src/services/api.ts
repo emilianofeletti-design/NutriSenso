@@ -132,8 +132,13 @@ export async function searchOpenFoodFacts(query: string): Promise<OpenFoodFactsP
     );
   }
 
-  const directUrl = `https://it.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(trimmed)}&search_simple=1&action=process&json=1&page_size=10`;
-  const directRes = await fetch(directUrl, { headers: { Accept: 'application/json' } });
+  const fields =
+    'code,product_name,product_name_it,generic_name_it,brands,quantity,serving_size,image_front_small_url,ingredients_text_it,ingredients_text,nova_group,nutriscore_grade,nutriments,allergens_tags,traces_tags,categories';
+  const directUrl = `https://it.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(trimmed)}&search_simple=1&action=process&json=1&page_size=10&fields=${encodeURIComponent(fields)}`;
+  const directRes = await fetch(directUrl, {
+    headers: { Accept: 'application/json' },
+    signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(8000) : undefined,
+  });
   if (!directRes.ok) {
     throw new Error('Ricerca Open Food Facts non disponibile.');
   }

@@ -1,10 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Calendar,
+  CalendarDays,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
+  Globe,
+  Loader2,
   Minus,
+  Pencil,
   Plus,
   RotateCcw,
   Search,
@@ -18,8 +25,8 @@ import {
   MINDFUL_CONTEXTS,
   OFFLINE_CREA_FOODS,
 } from '../data/italianFoods';
+import { searchOpenFoodFacts } from '../services/api';
 import {
-  calculateEnergyEstimate,
   calculateFoodKcalPer100g,
   resolveMealKcal,
 } from '../services/energyCalculator';
@@ -27,7 +34,17 @@ import {
   evaluateDeterministicMeal,
   type SelectedMealFood,
 } from '../services/deterministicEngine';
+import {
+  openFoodFactsProductToCreaFood,
+  searchItalianFoods,
+} from '../services/foodSearch';
 import { getProfileCapabilities } from '../services/profileCapabilities';
+import {
+  DailyMacrosAndTrend,
+  getMealDateKey,
+  toLocalDateKey,
+} from './DailyMacrosAndTrend';
+import { WeeklyMealPlanner } from './WeeklyMealPlanner';
 import type {
   CreaFoodItem,
   EnergyProfile,
@@ -63,11 +80,23 @@ interface VisualDiaryProps {
   energyProfile: EnergyProfile;
   mealNutritionMap: Record<string, MealNutritionExtra>;
   meals: MealEntry[];
+  customFoods?: CreaFoodItem[];
+  initialSection?: 'pasti' | 'piano';
+  autoOpenComposer?: boolean;
+  onConsumedAutoOpen?: () => void;
   onAddMeal: (
     meal: Omit<MealEntry, 'id' | 'userId'>,
     extra?: MealNutritionExtra,
   ) => Promise<MealEntry>;
+  onUpdateMeal?: (
+    mealId: string,
+    meal: Omit<MealEntry, 'id' | 'userId'>,
+    extra?: MealNutritionExtra,
+  ) => Promise<MealEntry>;
   onDeleteMeal: (mealId: string) => Promise<void>;
+  onAddCustomFood?: (food: Omit<CreaFoodItem, 'id'>) => CreaFoodItem;
+  onRemoveCustomFood?: (foodId: string) => void;
+  onOpenProfileFromPlanner: () => void;
   onOpenProfile: () => void;
 }
 
@@ -84,6 +113,50 @@ function getLocalDateTimeValue(date = new Date()): string {
     date.getHours(),
   )}:${pad(date.getMinutes())}`;
 }
+
+function getLocalDateTimeForKey(dateKey: string): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${dateKey}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+
+function shiftDateKey(dateKey: string, deltaDays: number): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  dt.setDate(dt.getDate() + deltaDays);
+  return toLocalDateKey(dt);
+}
+
+function formatDateKeyLabel(dateKey: string, todayKey: string, yesterdayKey: string): string {
+  if (dateKey === todayKey) return 'Oggi';
+  if (dateKey === yesterdayKey) return 'Ieri';
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  return dt.toLocaleDateString('it-IT', {
+    weekday: 'short',
+    day: '2-digit',
+    month: 'short',
+  });
+}
+
+function getDefaultMealTypeByHour(): MealType {
+  const hour = new Date().getHours();
+  if (hour >= 5 && hour < 11) return 'colazione';
+  if (hour >= 11 && hour < 16) return 'pranzo';
+  if (hour >= 19 || hour < 5) return 'cena';
+  return 'spuntino';
+}
+
+const CUSTOM_FOOD_CATEGORIES: CreaFoodItem['category'][] = [
+  'Cereali integrali e Pasta',
+  'Verdure e Ortaggi',
+  'Frutta fresca',
+  'Pesce e Proteine',
+  'Legumi',
+  'Latte e Derivati',
+  'Olio e Frutta secca',
+  'Dolci, Condimenti e Bevande',
+];
 
 function normalizeMealKey(title: string, mealType: MealType): string {
   return `${mealType}::${title.trim().toLowerCase()}`;
@@ -120,20 +193,44 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
   energyProfile,
   mealNutritionMap,
   meals,
+  customFoods = [],
+  initialSection = 'pasti',
+  autoOpenComposer = false,
+  onConsumedAutoOpen,
   onAddMeal,
+  onUpdateMeal,
   onDeleteMeal,
+  onAddCustomFood,
+  onRemoveCustomFood,
+  onOpenProfileFromPlanner,
   onOpenProfile,
 }) => {
+  const todayKey = toLocalDateKey(new Date());
+  const yesterdayKey = shiftDateKey(todayKey, -1);
+
+  const [activeSection, setActiveSection] = useState<'pasti' | 'piano'>(initialSection);
+  const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
+  const [showAllDays, setShowAllDays] = useState<boolean>(false);
   const [filterType, setFilterType] = useState<'tutti' | MealType>('tutti');
+
+  useEffect(() => {
+    setActiveSection(initialSection);
+  }, [initialSection]);
+
   const [showComposer, setShowComposer] = useState(false);
+  const [editingMealId, setEditingMealId] = useState<string | null>(null);
   const [showOptionalDetails, setShowOptionalDetails] = useState(false);
   const [favorites, setFavorites] = useState<FavoriteMealTemplate[]>(() => loadFavorites());
   const [quickToast, setQuickToast] = useState<{ message: string; mealId: string } | null>(null);
 
   // Deterministic meal composer state (fast defaults, optional details collapsed)
-  const [mealType, setMealType] = useState<MealType>('pranzo');
+  const [mealType, setMealType] = useState<MealType>(() => getDefaultMealTypeByHour());
   const [description, setDescription] = useState('');
   const [foodQuery, setFoodQuery] = useState('');
+  const [foodCategory, setFoodCategory] = useState<string>('Tutte');
+  const [onlineFoodResults, setOnlineFoodResults] = useState<CreaFoodItem[]>([]);
+  const [isSearchingOnline, setIsSearchingOnline] = useState(false);
+  const [onlineSearchError, setOnlineSearchError] = useState<string | null>(null);
   const [selectedFoods, setSelectedFoods] = useState<SelectedMealFood[]>([]);
   const [eatenAtLocal, setEatenAtLocal] = useState(() => getLocalDateTimeValue());
   const [notes, setNotes] = useState('');
@@ -142,6 +239,19 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
   const [manualCarbs, setManualCarbs] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
+
+  // Inline "I miei alimenti / ricette" creator inside composer
+  const [showCustomFoodForm, setShowCustomFoodForm] = useState(false);
+  const [customName, setCustomName] = useState('');
+  const [customPortion, setCustomPortion] = useState('100');
+  const [customCarbs, setCustomCarbs] = useState('0');
+  const [customProtein, setCustomProtein] = useState('0');
+  const [customFat, setCustomFat] = useState('0');
+  const [customFiber, setCustomFiber] = useState('0');
+  const [customCategory, setCustomCategory] = useState<CreaFoodItem['category']>(
+    'Cereali integrali e Pasta',
+  );
+  const [customFoodError, setCustomFoodError] = useState<string | null>(null);
 
   useEffect(() => {
     try {
@@ -153,30 +263,32 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
 
   const favoriteKeySet = useMemo(() => new Set(favorites.map((f) => f.key)), [favorites]);
 
-  const filteredMeals =
-    filterType === 'tutti' ? meals : meals.filter((m) => m.mealType === filterType);
-
-  const todayMeals = useMemo(
-    () => meals.filter((m) => new Date(m.eatenAt).toDateString() === new Date().toDateString()),
-    [meals],
+  const combinedLocalFoods = useMemo(
+    () => [...customFoods, ...OFFLINE_CREA_FOODS],
+    [customFoods],
   );
 
-  const totalCarbsToday = todayMeals.reduce((sum, m) => sum + m.carbsGrams, 0);
-  const totalSugarsToday = todayMeals.reduce((sum, m) => sum + m.sugarsGrams, 0);
-  const totalFiberToday = todayMeals.reduce((sum, m) => sum + m.fiberGrams, 0);
-  const totalKcalToday = todayMeals.reduce(
-    (sum, m) => sum + resolveMealKcal(m, mealNutritionMap),
-    0,
+  const customFoodIdSet = useMemo(
+    () => new Set(customFoods.map((f) => f.id)),
+    [customFoods],
+  );
+
+  const dayScopedMeals = useMemo(
+    () => (showAllDays ? meals : meals.filter((m) => getMealDateKey(m) === selectedDateKey)),
+    [meals, showAllDays, selectedDateKey],
+  );
+
+  const filteredMeals = useMemo(
+    () =>
+      filterType === 'tutti'
+        ? dayScopedMeals
+        : dayScopedMeals.filter((m) => m.mealType === filterType),
+    [dayScopedMeals, filterType],
   );
 
   const capabilities = useMemo(
     () => getProfileCapabilities(profile, energyProfile.enabled),
     [profile, energyProfile.enabled],
-  );
-
-  const energyEstimate = useMemo(
-    () => (energyProfile.enabled ? calculateEnergyEstimate(energyProfile) : null),
-    [energyProfile],
   );
 
   // Deduplicated quick-repeat items: Favorites first, then up to 4 recent meals
@@ -220,14 +332,51 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
   }, [favorites, meals, mealNutritionMap]);
 
   const foodSuggestions = useMemo(() => {
-    const q = foodQuery.trim().toLowerCase();
-    const list = q
-      ? OFFLINE_CREA_FOODS.filter(
-          (f) => f.name.toLowerCase().includes(q) || f.category.toLowerCase().includes(q),
-        )
-      : OFFLINE_CREA_FOODS;
-    return list.slice(0, 8);
-  }, [foodQuery]);
+    const trimmed = foodQuery.trim();
+    if (foodCategory === '__custom__') {
+      return searchItalianFoods(trimmed, customFoods, {
+        category: 'Tutte',
+        limit: 24,
+        includeTipFallback: true,
+      });
+    }
+    const scoped = searchItalianFoods(trimmed, combinedLocalFoods, {
+      category: foodCategory,
+      limit: trimmed ? 24 : 18,
+      includeTipFallback: true,
+    });
+    // If user typed a query while on a narrow category chip and got 0 hits, fall back across all categories
+    if (trimmed.length >= 2 && foodCategory !== 'Tutte' && scoped.length === 0) {
+      return searchItalianFoods(trimmed, combinedLocalFoods, {
+        category: 'Tutte',
+        limit: 24,
+        includeTipFallback: true,
+      });
+    }
+    return scoped;
+  }, [foodQuery, foodCategory, combinedLocalFoods, customFoods]);
+
+  const handleSearchOnlineFoods = async () => {
+    const trimmed = foodQuery.trim();
+    if (trimmed.length < 2) return;
+    setIsSearchingOnline(true);
+    setOnlineSearchError(null);
+    try {
+      const products = await searchOpenFoodFacts(trimmed);
+      const converted = products.slice(0, 8).map(openFoodFactsProductToCreaFood);
+      setOnlineFoodResults(converted);
+      if (converted.length === 0) {
+        setOnlineSearchError('Nessun prodotto trovato online su Open Food Facts Italia per questa ricerca.');
+      }
+    } catch (err) {
+      setOnlineFoodResults([]);
+      setOnlineSearchError(
+        err instanceof Error ? err.message : 'Ricerca online non disponibile al momento.',
+      );
+    } finally {
+      setIsSearchingOnline(false);
+    }
+  };
 
   const livePreview = useMemo(() => {
     if (selectedFoods.length === 0 && !description.trim()) return null;
@@ -245,11 +394,51 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
   }, [selectedFoods, description, mealType, manualCarbs, profile]);
 
   const openFreshComposer = () => {
-    setEatenAtLocal(getLocalDateTimeValue());
+    setEditingMealId(null);
+    setDescription('');
+    setFoodQuery('');
+    setSelectedFoods([]);
+    setMealType(getDefaultMealTypeByHour());
+    setEatenAtLocal(
+      showAllDays ? getLocalDateTimeValue() : getLocalDateTimeForKey(selectedDateKey),
+    );
+    setNotes('');
+    setSatietyLevel(3);
+    setMindfulContext('fame_fisica');
+    setManualCarbs('');
     setShowOptionalDetails(false);
+    setShowCustomFoodForm(false);
     setComposerError(null);
     setShowComposer(true);
   };
+
+  const openEditMeal = (meal: MealEntry) => {
+    setEditingMealId(meal.id);
+    setMealType(meal.mealType);
+    setDescription(meal.title);
+    setFoodQuery('');
+    setSelectedFoods([]);
+    const dt = new Date(meal.eatenAt);
+    setEatenAtLocal(
+      Number.isNaN(dt.getTime()) ? getLocalDateTimeValue() : getLocalDateTimeValue(dt),
+    );
+    setNotes(meal.notes || '');
+    setSatietyLevel(meal.satietyLevel || 3);
+    setMindfulContext(meal.mindfulContext || 'fame_fisica');
+    setManualCarbs(String(meal.carbsGrams));
+    setShowOptionalDetails(true);
+    setShowCustomFoodForm(false);
+    setComposerError(null);
+    setShowComposer(true);
+  };
+
+  useEffect(() => {
+    if (!autoOpenComposer) return;
+    setActiveSection('pasti');
+    openFreshComposer();
+    onConsumedAutoOpen?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoOpenComposer]);
 
   const handleToggleFavorite = (meal: MealEntry) => {
     const key = normalizeMealKey(meal.title, meal.mealType);
@@ -350,6 +539,7 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
   };
 
   const resetComposer = () => {
+    setEditingMealId(null);
     setDescription('');
     setFoodQuery('');
     setSelectedFoods([]);
@@ -359,13 +549,55 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
     setMindfulContext('fame_fisica');
     setManualCarbs('');
     setShowOptionalDetails(false);
+    setShowCustomFoodForm(false);
+    setCustomFoodError(null);
     setComposerError(null);
+  };
+
+  const handleCreateCustomFood = () => {
+    if (!onAddCustomFood) return;
+    const trimmedName = customName.trim();
+    if (trimmedName.length < 2) {
+      setCustomFoodError('Inserisci almeno 2 caratteri per il nome dell’alimento o ricetta.');
+      return;
+    }
+    const portion = Math.max(5, Math.min(1000, Math.round(Number(customPortion) || 100)));
+    const carbs = Math.max(0, Math.min(100, Number(customCarbs) || 0));
+    const protein = Math.max(0, Math.min(100, Number(customProtein) || 0));
+    const fat = Math.max(0, Math.min(100, Number(customFat) || 0));
+    const fiber = Math.max(0, Math.min(100, Number(customFiber) || 0));
+    const created = onAddCustomFood({
+      name: trimmedName,
+      category: customCategory,
+      creaPortionGrams: portion,
+      creaPortionLabel: `${portion}g (porzione personale)`,
+      carbsPer100g: carbs,
+      fiberPer100g: fiber,
+      sugarsPer100g: Math.min(carbs, Math.round(carbs * 0.25 * 10) / 10),
+      proteinPer100g: protein,
+      fatPer100g: fat,
+      novaGroup: 1,
+      glycemicIndex: carbs >= 35 && fiber < 3 ? 60 : 40,
+      allergens: [],
+      frequencyCrea: 'Alimento personale',
+      mindfulTip: 'Alimento o ricetta personale salvata nel tuo diario offline.',
+    });
+
+    handleAddFoodItem(created);
+    setCustomName('');
+    setCustomPortion('100');
+    setCustomCarbs('0');
+    setCustomProtein('0');
+    setCustomFat('0');
+    setCustomFiber('0');
+    setCustomFoodError(null);
+    setShowCustomFoodForm(false);
   };
 
   const handleSaveMeal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (selectedFoods.length === 0 && !description.trim()) {
-      setComposerError('Seleziona almeno un alimento CREA oppure descrivi cosa hai mangiato.');
+      setComposerError('Seleziona almeno un alimento oppure descrivi cosa hai mangiato.');
       return;
     }
 
@@ -391,31 +623,41 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
         ? new Date().toISOString()
         : parsedDate.toISOString();
 
-      await onAddMeal(
-        {
-          title: evaluated.title,
-          mealType,
-          notes: notes.trim(),
-          imageDataUrl: '',
-          qualityTier: evaluated.qualityTier,
-          novaGroup: evaluated.novaGroup,
-          creaGroups: evaluated.creaGroups,
-          carbsGrams: evaluated.carbsGrams,
-          fiberGrams: evaluated.fiberGrams,
-          sugarsGrams: evaluated.sugarsGrams,
-          glycemicImpact: evaluated.glycemicImpact,
-          satietyLevel,
-          mindfulContext,
-          allergenWarnings: evaluated.allergenWarnings,
-          aiInsight: evaluated.insight,
-          eatenAt: eatenAtIso,
-        },
-        {
-          kcal: evaluated.kcal,
-          proteinGrams: evaluated.proteinGrams,
-          fatGrams: evaluated.fatGrams,
-        },
-      );
+      const mealPayload: Omit<MealEntry, 'id' | 'userId'> = {
+        title: evaluated.title,
+        mealType,
+        notes: notes.trim(),
+        imageDataUrl: '',
+        qualityTier: evaluated.qualityTier,
+        novaGroup: evaluated.novaGroup,
+        creaGroups: evaluated.creaGroups,
+        carbsGrams: evaluated.carbsGrams,
+        fiberGrams: evaluated.fiberGrams,
+        sugarsGrams: evaluated.sugarsGrams,
+        glycemicImpact: evaluated.glycemicImpact,
+        satietyLevel,
+        mindfulContext,
+        allergenWarnings: evaluated.allergenWarnings,
+        aiInsight: evaluated.insight,
+        eatenAt: eatenAtIso,
+      };
+      const extraPayload: MealNutritionExtra = {
+        kcal: evaluated.kcal,
+        proteinGrams: evaluated.proteinGrams,
+        fatGrams: evaluated.fatGrams,
+      };
+
+      if (editingMealId && onUpdateMeal) {
+        const updated = await onUpdateMeal(editingMealId, mealPayload, extraPayload);
+        if (!showAllDays) {
+          setSelectedDateKey(getMealDateKey(updated));
+        }
+      } else {
+        const created = await onAddMeal(mealPayload, extraPayload);
+        if (!showAllDays) {
+          setSelectedDateKey(getMealDateKey(created));
+        }
+      }
 
       resetComposer();
       setShowComposer(false);
@@ -435,9 +677,11 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
             Diario Alimentare Consapevole
           </h1>
           <p className="text-sm text-[#56645B] mt-1">
-            {capabilities.showGlycemia
-              ? 'Componi il pasto dagli alimenti CREA o ripeti un pasto abituale in un tocco: calcolo immediato di carboidrati, fibre, NOVA e allergeni anche offline.'
-              : 'Componi il pasto dagli alimenti CREA o ripeti un pasto abituale in un tocco: valuta subito qualità mediterranea, fibre, grado NOVA e allergeni anche offline.'}
+            {activeSection === 'piano'
+              ? 'Genera il tuo piano settimanale LARN e CREA con rotazione bilanciata degli alimenti in base ai tuoi obiettivi.'
+              : capabilities.showGlycemia
+                ? 'Componi il pasto dagli alimenti CREA o ripeti un pasto abituale in un tocco: calcolo immediato di carboidrati, fibre, NOVA e allergeni anche offline.'
+                : 'Componi il pasto dagli alimenti CREA o ripeti un pasto abituale in un tocco: valuta subito qualità mediterranea, fibre, grado NOVA e allergeni anche offline.'}
           </p>
         </div>
 
@@ -450,6 +694,53 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
           <span>Registra pasto</span>
         </button>
       </div>
+
+      {/* Dedicated Diario Section Switcher: Logged Meals vs Weekly LARN Meal Plan */}
+      <div
+        role="tablist"
+        aria-label="Sezioni del Diario"
+        className="inline-flex items-center gap-1 p-1 bg-[#EFE8DC] rounded-xl"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSection === 'pasti'}
+          onClick={() => setActiveSection('pasti')}
+          className={`min-h-[44px] px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
+            activeSection === 'pasti'
+              ? 'bg-white text-[#1F2922] shadow-xs'
+              : 'text-[#56645B] hover:text-[#1F2922]'
+          }`}
+        >
+          <Utensils className="w-4 h-4" />
+          <span>Pasti registrati</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSection === 'piano'}
+          onClick={() => setActiveSection('piano')}
+          className={`min-h-[44px] px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
+            activeSection === 'piano'
+              ? 'bg-white text-[#1F2922] shadow-xs'
+              : 'text-[#56645B] hover:text-[#1F2922]'
+          }`}
+        >
+          <CalendarDays className="w-4 h-4" />
+          <span>Piano settimanale LARN</span>
+        </button>
+      </div>
+
+      {activeSection === 'piano' ? (
+        <WeeklyMealPlanner
+          profile={profile}
+          energyProfile={energyProfile}
+          onAddMeal={onAddMeal}
+          onDeleteMeal={onDeleteMeal}
+          onOpenProfile={onOpenProfileFromPlanner}
+        />
+      ) : (
+        <div className="space-y-6">
 
       {/* Quick Repeat Confirmation Toast with Undo */}
       {quickToast && (
@@ -484,52 +775,123 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
         </div>
       )}
 
-      {/* Compact Daily Summary tailored to profile */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-white rounded-3xl border border-[#E8DFD1] p-4 sm:p-5">
-        {capabilities.showGlycemia ? (
-          <div className="rounded-2xl bg-[#FFFBF3] p-3">
-            <p className="text-xs text-[#6B5A45]">Carboidrati oggi</p>
-            <p className="text-xl font-semibold font-mono tabular-nums text-[#C4652D] mt-1">
-              {Math.round(totalCarbsToday)} g
-            </p>
-          </div>
-        ) : energyEstimate ? (
-          <div className="rounded-2xl bg-[#FFFBF3] p-3">
-            <p className="text-xs text-[#6B5A45]">Energia oggi</p>
-            <p className="text-xl font-semibold font-mono tabular-nums text-[#C4652D] mt-1">
-              ~{totalKcalToday} kcal
-            </p>
-          </div>
-        ) : (
-          <div className="rounded-2xl bg-[#FFFBF3] p-3">
-            <p className="text-xs text-[#6B5A45]">Zuccheri oggi</p>
-            <p className="text-xl font-semibold font-mono tabular-nums text-[#C4652D] mt-1">
-              {Math.round(totalSugarsToday)} g
-            </p>
-          </div>
-        )}
-        <div className="rounded-2xl bg-[#F4F8F4] p-3">
-          <p className="text-xs text-[#4F6256]">Fibre oggi (obiettivo 25g)</p>
-          <p className="text-xl font-semibold font-mono tabular-nums text-[#1E6B4B] mt-1">
-            {Math.round(totalFiberToday * 10) / 10} g
-          </p>
+      {/* Day Navigator Bar */}
+      <div className="bg-white rounded-3xl border border-[#E8DFD1] p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedDateKey((prev) => shiftDateKey(prev, -1));
+              setShowAllDays(false);
+            }}
+            aria-label="Giorno precedente"
+            className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border border-[#E8DFD1] bg-[#FAF7F2] text-[#1F2922] hover:bg-[#EFE8DC] transition-colors"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedDateKey(todayKey);
+              setShowAllDays(false);
+            }}
+            className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold transition-colors ${
+              !showAllDays && selectedDateKey === todayKey
+                ? 'bg-[#1E6B4B] text-white'
+                : 'border border-[#E8DFD1] bg-[#FAF7F2] text-[#4A5B50] hover:text-[#1F2922]'
+            }`}
+          >
+            Oggi
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedDateKey(yesterdayKey);
+              setShowAllDays(false);
+            }}
+            className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold transition-colors ${
+              !showAllDays && selectedDateKey === yesterdayKey
+                ? 'bg-[#1E6B4B] text-white'
+                : 'border border-[#E8DFD1] bg-[#FAF7F2] text-[#4A5B50] hover:text-[#1F2922]'
+            }`}
+          >
+            Ieri
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedDateKey((prev) => shiftDateKey(prev, 1));
+              setShowAllDays(false);
+            }}
+            aria-label="Giorno successivo"
+            className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border border-[#E8DFD1] bg-[#FAF7F2] text-[#1F2922] hover:bg-[#EFE8DC] transition-colors"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
         </div>
-        <div className="rounded-2xl bg-[#FAF7F2] p-3">
-          <p className="text-xs text-[#56645B]">Pasti freschi e genuini</p>
-          <p className="text-xl font-semibold font-mono tabular-nums text-[#1F2922] mt-1">
-            {meals.filter((m) => m.novaGroup <= 2).length} / {meals.length}
-          </p>
-        </div>
-        <div className="rounded-2xl bg-[#FAF7F2] p-3">
-          <p className="text-xs text-[#56645B]">Sazietà media</p>
-          <p className="text-xl font-semibold font-mono tabular-nums text-[#1F2922] mt-1">
-            {meals.length > 0
-              ? (meals.reduce((a, b) => a + b.satietyLevel, 0) / meals.length).toFixed(1)
-              : '–'}{' '}
-            / 5
-          </p>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="relative inline-flex items-center">
+            <Calendar className="w-3.5 h-3.5 text-[#56645B] absolute left-3 pointer-events-none" />
+            <input
+              type="date"
+              aria-label="Seleziona data del diario"
+              value={selectedDateKey}
+              onChange={(e) => {
+                if (e.target.value) {
+                  setSelectedDateKey(e.target.value);
+                  setShowAllDays(false);
+                }
+              }}
+              className="min-h-[40px] rounded-xl border border-[#DDD3C3] bg-[#FFFDF9] pl-8 pr-2.5 py-1.5 text-xs font-mono tabular-nums text-[#1F2922] focus:outline-none focus:border-[#1E6B4B]"
+            />
+          </label>
+
+          <button
+            type="button"
+            onClick={() => setShowAllDays((prev) => !prev)}
+            className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+              showAllDays
+                ? 'bg-[#1F2922] text-white'
+                : 'border border-[#DDD3C3] bg-[#FAF7F2] text-[#4A5B50] hover:text-[#1F2922]'
+            }`}
+          >
+            {showAllDays ? `Tutti i giorni (${meals.length})` : 'Mostra tutti i giorni'}
+          </button>
         </div>
       </div>
+
+      {/* Visual Daily Macros + Interactive 7-Day Trend */}
+      <DailyMacrosAndTrend
+        meals={meals}
+        mealNutritionMap={mealNutritionMap}
+        energyProfile={energyProfile}
+        selectedDateKey={selectedDateKey}
+        onSelectDateKey={(key) => {
+          setSelectedDateKey(key);
+          setShowAllDays(false);
+        }}
+        showGlycemiaCarbs={capabilities.showGlycemia}
+        showWeeklyTrend
+      />
+
+      {!energyProfile.enabled && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E8DFD1] bg-[#FFFBF3] px-4 py-3 text-xs text-[#56645B]">
+          <span>
+            Vuoi personalizzare la fascia calorica e proteica su peso, altezza ed età?
+          </span>
+          <button
+            type="button"
+            onClick={onOpenProfile}
+            className="font-semibold text-[#1E6B4B] hover:underline whitespace-nowrap"
+          >
+            Attiva nel Profilo
+          </button>
+        </div>
+      )}
 
       {/* 1-Tap Repeat Favorites & Recent Meals Strip */}
       {quickRepeatItems.length > 0 && (
@@ -563,74 +925,29 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
         </section>
       )}
 
-      {/* Optional Gentle Energy Balance Card (shown only if enabled in Profile) */}
-      {energyEstimate ? (
-        <div className="bg-white rounded-3xl border border-[#E8DFD1] p-4 sm:p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="text-sm font-semibold text-[#1F2922]">
-                Bilancio energetico stimato oggi
-              </p>
-              <p className="text-xs text-[#56645B] mt-0.5">
-                Fascia serena: {energyEstimate.targetKcalMin}–{energyEstimate.targetKcalMax} kcal ·
-                Proteine utili: ~{energyEstimate.proteinTargetGrams}g/giorno
-              </p>
-            </div>
-            <div className="text-right">
-              <p className="text-lg font-semibold font-mono tabular-nums text-[#1E6B4B]">
-                ~{totalKcalToday} kcal
-              </p>
-              <button
-                type="button"
-                onClick={onOpenProfile}
-                className="text-xs font-medium text-[#C4652D] hover:underline"
-              >
-                Modifica fascia nel Profilo
-              </button>
-            </div>
-          </div>
-          <div className="h-2.5 w-full rounded-full bg-[#EFE8DC] overflow-hidden">
-            <div
-              className={`h-full rounded-full transition-all ${
-                totalKcalToday > energyEstimate.targetKcalMax ? 'bg-[#C4652D]' : 'bg-[#1E6B4B]'
-              }`}
-              style={{
-                width: `${Math.min(100, Math.round((totalKcalToday / Math.max(1, energyEstimate.targetKcalMid)) * 100))}%`,
-              }}
-            />
-          </div>
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E8DFD1] bg-[#FFFBF3] px-4 py-3 text-xs text-[#56645B]">
-          <span>
-            Vuoi monitorare anche le kcal giornaliere per gestire il peso con calma?
-          </span>
-          <button
-            type="button"
-            onClick={onOpenProfile}
-            className="font-semibold text-[#1E6B4B] hover:underline whitespace-nowrap"
-          >
-            Attiva nel Profilo
-          </button>
-        </div>
-      )}
-
       {/* Interactive Filter Segmented Control */}
-      <div className="flex items-center gap-1 p-1 bg-[#EFE8DC] rounded-xl overflow-x-auto">
-        {(['tutti', 'colazione', 'pranzo', 'cena', 'spuntino'] as const).map((tab) => (
-          <button
-            key={tab}
-            type="button"
-            onClick={() => setFilterType(tab)}
-            className={`min-h-[40px] px-4 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-              filterType === tab
-                ? 'bg-white text-[#1F2922] shadow-xs'
-                : 'text-[#56645B] hover:text-[#1F2922]'
-            }`}
-          >
-            {tab === 'tutti' ? 'Tutti i pasti' : MEAL_TYPE_LABELS[tab]}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1 p-1 bg-[#EFE8DC] rounded-xl overflow-x-auto">
+          {(['tutti', 'colazione', 'pranzo', 'cena', 'spuntino'] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setFilterType(tab)}
+              className={`min-h-[40px] px-4 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                filterType === tab
+                  ? 'bg-white text-[#1F2922] shadow-xs'
+                  : 'text-[#56645B] hover:text-[#1F2922]'
+              }`}
+            >
+              {tab === 'tutti' ? 'Tutti i pasti' : MEAL_TYPE_LABELS[tab]}
+            </button>
+          ))}
+        </div>
+        <span className="text-xs text-[#56645B] font-medium">
+          {showAllDays
+            ? `${filteredMeals.length} pasti in archivio`
+            : `${formatDateKeyLabel(selectedDateKey, todayKey, yesterdayKey)} · ${filteredMeals.length} ${filteredMeals.length === 1 ? 'pasto' : 'pasti'}`}
+        </span>
       </div>
 
       {/* Deterministic Meal Cards Grid */}
@@ -640,12 +957,14 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
           <p className="text-base font-semibold text-[#1F2922]">
             {meals.length === 0
               ? 'Il tuo diario è pronto e pulito'
-              : 'Nessun pasto in questa categoria'}
+              : showAllDays
+                ? 'Nessun pasto in questa categoria'
+                : `Nessun pasto registrato per ${formatDateKeyLabel(selectedDateKey, todayKey, yesterdayKey)}`}
           </p>
           <p className="text-sm text-[#56645B] max-w-md mx-auto leading-relaxed">
             {meals.length === 0
-              ? 'Registra il tuo prossimo pasto scegliendo gli alimenti CREA: potrai poi ripeterlo in un solo tocco nei giorni successivi.'
-              : 'Registra un pasto o cambia il filtro qui sopra per vedere gli altri pasti salvati.'}
+              ? 'Registra il tuo prossimo pasto scegliendo gli alimenti offline o creando le tue ricette: potrai ripeterli in un solo tocco.'
+              : 'Registra un pasto per questa giornata, cambia giorno qui sopra oppure attiva «Mostra tutti i giorni».'}
           </p>
           <button
             type="button"
@@ -653,7 +972,7 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
             className="min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#1E6B4B] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#17553B] transition-colors"
           >
             <Plus className="w-4 h-4" />
-            <span>Registra il primo pasto</span>
+            <span>Registra pasto</span>
           </button>
         </div>
       ) : (
@@ -692,6 +1011,16 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
                   </div>
 
                   <div className="flex items-center gap-0.5 -mr-2 -mt-1 shrink-0">
+                    {onUpdateMeal && (
+                      <button
+                        type="button"
+                        onClick={() => openEditMeal(meal)}
+                        aria-label={`Modifica ${meal.title}`}
+                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[#7A8A80] hover:text-[#1E6B4B] hover:bg-[#F2F8F4] transition-colors"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleToggleFavorite(meal)}
@@ -828,6 +1157,8 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
           })}
         </div>
       )}
+        </div>
+      )}
 
       {/* Streamlined 5-Second Meal Builder Modal */}
       {showComposer && (
@@ -837,14 +1168,21 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
 
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-xl font-semibold text-[#1F2922]">Nuovo pasto</h2>
+                <h2 className="text-xl font-semibold text-[#1F2922]">
+                  {editingMealId ? 'Modifica pasto' : 'Nuovo pasto'}
+                </h2>
                 <p className="text-xs text-[#56645B] mt-0.5">
-                  Scegli gli alimenti CREA o scrivi cosa hai mangiato: calcolo immediato offline
+                  {editingMealId
+                    ? 'Aggiorna alimenti, orario, carboidrati o note del pasto registrato'
+                    : 'Scegli gli alimenti offline, crea una ricetta o scrivi cosa hai mangiato'}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setShowComposer(false)}
+                onClick={() => {
+                  setEditingMealId(null);
+                  setShowComposer(false);
+                }}
                 aria-label="Chiudi modulo pasto"
                 className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#4A5B50] hover:bg-[#FAF7F2]"
               >
@@ -871,53 +1209,325 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
                 ))}
               </div>
 
-              {/* Quick CREA Food Picker */}
+              {/* Quick CREA + Personal Foods + Open Food Facts Hybrid Food Picker */}
               <div className="space-y-2.5">
-                <label className="block text-xs font-medium text-[#4A5B50]">
-                  Aggiungi alimenti dal catalogo CREA
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-xs font-medium text-[#4A5B50]">
+                    Aggiungi alimenti ({combinedLocalFoods.length} offline + Open Food Facts)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-[#56645B] font-mono tabular-nums">
+                      {foodQuery.trim()
+                        ? `${foodSuggestions.length} trovati offline`
+                        : `${
+                            foodCategory === '__custom__'
+                              ? customFoods.length
+                              : foodCategory === 'Tutte'
+                                ? combinedLocalFoods.length
+                                : combinedLocalFoods.filter((f) => f.category === foodCategory).length
+                          } disponibili`}
+                    </span>
+                    {onAddCustomFood && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowCustomFoodForm((prev) => !prev);
+                          setCustomFoodError(null);
+                        }}
+                        className="min-h-[30px] px-2.5 rounded-lg border border-[#1E6B4B]/40 bg-[#F2F8F4] text-[11px] font-semibold text-[#1E6B4B] hover:bg-[#E4F1E8] transition-colors whitespace-nowrap"
+                      >
+                        {showCustomFoodForm ? 'Chiudi nuovo cibo' : '+ Nuovo alimento'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Inline Personal Food / Recipe Creator */}
+                {showCustomFoodForm && onAddCustomFood && (
+                  <div className="rounded-2xl border border-[#C8DFCE] bg-[#F4F8F4] p-3.5 space-y-3">
+                    <p className="text-xs font-semibold text-[#1E6B4B]">
+                      Crea alimento o ricetta personale (salvato offline tra «I miei cibi»)
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <input
+                        type="text"
+                        value={customName}
+                        onChange={(e) => setCustomName(e.target.value)}
+                        placeholder="Nome (es. Bowl avena casa)"
+                        className="sm:col-span-2 min-h-[40px] rounded-xl border border-[#D4E6DA] bg-white px-3 py-1.5 text-xs text-[#1F2922] focus:outline-none focus:border-[#1E6B4B]"
+                      />
+                      <select
+                        value={customCategory}
+                        onChange={(e) => setCustomCategory(e.target.value as CreaFoodItem['category'])}
+                        className="min-h-[40px] rounded-xl border border-[#D4E6DA] bg-white px-2.5 py-1.5 text-xs text-[#1F2922] focus:outline-none focus:border-[#1E6B4B]"
+                      >
+                        {CUSTOM_FOOD_CATEGORIES.map((catLabel) => (
+                          <option key={catLabel} value={catLabel}>
+                            {catLabel}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="grid grid-cols-5 gap-1.5">
+                      <div>
+                        <label className="block text-[10px] text-[#4A5B50] mb-0.5">Porz. (g)</label>
+                        <input
+                          type="number"
+                          min={5}
+                          max={1000}
+                          value={customPortion}
+                          onChange={(e) => setCustomPortion(e.target.value)}
+                          className="w-full min-h-[36px] rounded-lg border border-[#D4E6DA] bg-white px-2 text-xs font-mono text-[#1F2922]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-[#4A5B50] mb-0.5">CHO/100g</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step="0.1"
+                          value={customCarbs}
+                          onChange={(e) => setCustomCarbs(e.target.value)}
+                          className="w-full min-h-[36px] rounded-lg border border-[#D4E6DA] bg-white px-2 text-xs font-mono text-[#1F2922]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-[#4A5B50] mb-0.5">Prot/100g</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step="0.1"
+                          value={customProtein}
+                          onChange={(e) => setCustomProtein(e.target.value)}
+                          className="w-full min-h-[36px] rounded-lg border border-[#D4E6DA] bg-white px-2 text-xs font-mono text-[#1F2922]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-[#4A5B50] mb-0.5">Grassi</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step="0.1"
+                          value={customFat}
+                          onChange={(e) => setCustomFat(e.target.value)}
+                          className="w-full min-h-[36px] rounded-lg border border-[#D4E6DA] bg-white px-2 text-xs font-mono text-[#1F2922]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-[#4A5B50] mb-0.5">Fibre</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step="0.1"
+                          value={customFiber}
+                          onChange={(e) => setCustomFiber(e.target.value)}
+                          className="w-full min-h-[36px] rounded-lg border border-[#D4E6DA] bg-white px-2 text-xs font-mono text-[#1F2922]"
+                        />
+                      </div>
+                    </div>
+                    {customFoodError && (
+                      <p className="text-[11px] text-[#991B1B] font-medium">{customFoodError}</p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleCreateCustomFood}
+                      className="w-full min-h-[38px] rounded-xl bg-[#1E6B4B] text-white text-xs font-semibold hover:bg-[#17553B] transition-colors"
+                    >
+                      Salva alimento e aggiungilo al pasto
+                    </button>
+                  </div>
+                )}
+
                 <div className="relative">
                   <Search className="w-4 h-4 text-[#6B7C71] absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={foodQuery}
-                    onChange={(e) => setFoodQuery(e.target.value)}
-                    placeholder="Cerca es. pasta integrale, ceci, broccoli, branzino, yogurt…"
-                    className="w-full min-h-[44px] rounded-xl border border-[#DDD3C3] bg-[#FFFDF9] pl-10 pr-3.5 py-2 text-sm text-[#1F2922] focus:outline-none focus:border-[#1E6B4B] focus:bg-white"
+                    onChange={(e) => {
+                      setFoodQuery(e.target.value);
+                      if (onlineFoodResults.length > 0 || onlineSearchError) {
+                        setOnlineFoodResults([]);
+                        setOnlineSearchError(null);
+                      }
+                    }}
+                    placeholder={`Cerca tra ${combinedLocalFoods.length} alimenti e piatti (es. cetrioli, pasta al pomodoro, skyr, salmone)…`}
+                    className="w-full min-h-[44px] rounded-xl border border-[#DDD3C3] bg-[#FFFDF9] pl-10 pr-10 py-2 text-sm text-[#1F2922] focus:outline-none focus:border-[#1E6B4B] focus:bg-white"
                   />
+                  {foodQuery && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFoodQuery('');
+                        setOnlineFoodResults([]);
+                        setOnlineSearchError(null);
+                      }}
+                      aria-label="Pulisci ricerca alimenti"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[#56645B] hover:text-[#1F2922]"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-44 overflow-y-auto pr-1">
-                  {foodSuggestions.map((food) => {
-                    const portionCarbs =
-                      Math.round((food.carbsPer100g * food.creaPortionGrams) / 10) / 10;
-                    const portionKcal = Math.round(
-                      (calculateFoodKcalPer100g(food) * food.creaPortionGrams) / 100,
-                    );
-                    return (
-                      <button
-                        key={food.id}
-                        type="button"
-                        onClick={() => handleAddFoodItem(food)}
-                        className="min-h-[44px] text-left rounded-xl border border-[#E8DFD1] bg-[#FAF7F2] hover:bg-[#F2F8F4] hover:border-[#1E6B4B]/40 px-3 py-2 transition-colors flex items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <span className="text-xs font-medium text-[#1F2922] block truncate">
-                            {food.name}
-                          </span>
-                          <span className="text-[11px] text-[#56645B] font-mono tabular-nums">
-                            {food.creaPortionGrams}g
-                            {capabilities.showGlycemia ? ` · ${portionCarbs}g CHO` : ''}
-                            {energyProfile.enabled || !capabilities.showGlycemia
-                              ? ` · ~${portionKcal} kcal`
-                              : ''}
-                          </span>
-                        </div>
-                        <Plus className="w-4 h-4 text-[#1E6B4B] shrink-0" />
-                      </button>
-                    );
-                  })}
+                {/* Quick Category Chips for Effortless Browsing */}
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                  {[
+                    { id: 'Tutte', label: 'Tutti' },
+                    ...(customFoods.length > 0
+                      ? [{ id: '__custom__', label: `I miei cibi (${customFoods.length})` }]
+                      : []),
+                    { id: 'Verdure e Ortaggi', label: 'Verdure' },
+                    { id: 'Frutta fresca', label: 'Frutta' },
+                    { id: 'Cereali integrali e Pasta', label: 'Cereali & Piatti' },
+                    { id: 'Pesce e Proteine', label: 'Pesce & Carni' },
+                    { id: 'Legumi', label: 'Legumi' },
+                    { id: 'Latte e Derivati', label: 'Latticini' },
+                    { id: 'Olio e Frutta secca', label: 'Oli & Semi' },
+                    { id: 'Dolci, Condimenti e Bevande', label: 'Dolci & Extra' },
+                  ].map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setFoodCategory(cat.id)}
+                      className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                        foodCategory === cat.id
+                          ? 'bg-[#1E6B4B] text-white'
+                          : 'bg-[#FAF7F2] text-[#4A5B50] border border-[#E8DFD1] hover:bg-[#EFE8DC]'
+                      }`}
+                    >
+                      {cat.label}
+                    </button>
+                  ))}
                 </div>
+
+                {foodSuggestions.length > 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-52 overflow-y-auto pr-1">
+                    {foodSuggestions.map((food) => {
+                      const portionCarbs =
+                        Math.round((food.carbsPer100g * food.creaPortionGrams) / 10) / 10;
+                      const portionKcal = Math.round(
+                        (calculateFoodKcalPer100g(food) * food.creaPortionGrams) / 100,
+                      );
+                      const isCustom = customFoodIdSet.has(food.id);
+                      return (
+                        <div
+                          key={food.id}
+                          className="min-h-[44px] rounded-xl border border-[#E8DFD1] bg-[#FAF7F2] hover:bg-[#F2F8F4] hover:border-[#1E6B4B]/40 transition-colors flex items-center justify-between gap-1"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleAddFoodItem(food)}
+                            className="flex-1 min-w-0 text-left px-3 py-2 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <span className="text-xs font-medium text-[#1F2922] block truncate">
+                                {food.name}
+                              </span>
+                              <span className="text-[11px] text-[#56645B] font-mono tabular-nums">
+                                {isCustom ? 'Personale · ' : ''}
+                                {food.creaPortionGrams}g
+                                {capabilities.showGlycemia ? ` · ${portionCarbs}g CHO` : ''}
+                                {energyProfile.enabled || !capabilities.showGlycemia
+                                  ? ` · ~${portionKcal} kcal`
+                                  : ''}
+                              </span>
+                            </div>
+                            <Plus className="w-4 h-4 text-[#1E6B4B] shrink-0" />
+                          </button>
+                          {isCustom && onRemoveCustomFood && (
+                            <button
+                              type="button"
+                              onClick={() => onRemoveCustomFood(food.id)}
+                              aria-label={`Elimina alimento personale ${food.name}`}
+                              className="min-h-[38px] min-w-[34px] mr-1 flex items-center justify-center rounded-lg text-[#7A8A80] hover:text-[#B91C1C] hover:bg-red-50 transition-colors shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-[#E8DFD1] bg-[#FAF7F2] px-3.5 py-3 text-xs text-[#4A5B50]">
+                    Nessun alimento offline trovato per «{foodQuery.trim()}». Puoi crearlo subito con «+ Nuovo alimento», cercarlo online su Open Food Facts Italia qui sotto oppure descriverlo nel campo testo.
+                  </div>
+                )}
+
+                {/* Free Online Fallback Search (Open Food Facts Italia) */}
+                {foodQuery.trim().length >= 2 && (
+                  <div className="space-y-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleSearchOnlineFoods()}
+                      disabled={isSearchingOnline}
+                      className={`w-full min-h-[40px] px-3 py-2 rounded-xl border text-xs font-medium flex items-center justify-center gap-2 transition-colors ${
+                        foodSuggestions.length === 0
+                          ? 'border-[#1E6B4B] bg-[#F2F8F4] text-[#1E6B4B] hover:bg-[#E4F1E8]'
+                          : 'border-[#DDD3C3] bg-white text-[#4A5B50] hover:bg-[#FAF7F2]'
+                      }`}
+                    >
+                      {isSearchingOnline ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Ricerca su Open Food Facts Italia…</span>
+                        </>
+                      ) : (
+                        <>
+                          <Globe className="w-3.5 h-3.5" />
+                          <span>
+                            Cerca «{foodQuery.trim()}» online su Open Food Facts Italia (prodotti di marca)
+                          </span>
+                        </>
+                      )}
+                    </button>
+
+                    {onlineSearchError && (
+                      <p className="text-xs text-[#B45309]">{onlineSearchError}</p>
+                    )}
+
+                    {onlineFoodResults.length > 0 && (
+                      <div className="space-y-1.5">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-[#56645B]">
+                          Risultati online · Open Food Facts Italia ({onlineFoodResults.length})
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-44 overflow-y-auto pr-1">
+                          {onlineFoodResults.map((food) => {
+                            const portionCarbs =
+                              Math.round((food.carbsPer100g * food.creaPortionGrams) / 10) / 10;
+                            const portionKcal = Math.round(
+                              (calculateFoodKcalPer100g(food) * food.creaPortionGrams) / 100,
+                            );
+                            return (
+                              <button
+                                key={food.id}
+                                type="button"
+                                onClick={() => handleAddFoodItem(food)}
+                                className="min-h-[44px] text-left rounded-xl border border-[#D4E6DA] bg-white hover:bg-[#F2F8F4] px-3 py-2 transition-colors flex items-center justify-between gap-2"
+                              >
+                                <div className="min-w-0">
+                                  <span className="text-xs font-medium text-[#1F2922] block truncate">
+                                    {food.name}
+                                  </span>
+                                  <span className="text-[11px] text-[#56645B] font-mono tabular-nums">
+                                    {food.creaPortionGrams}g
+                                    {capabilities.showGlycemia ? ` · ${portionCarbs}g CHO` : ''}
+                                    {` · ~${portionKcal} kcal`}
+                                  </span>
+                                </div>
+                                <Plus className="w-4 h-4 text-[#1E6B4B] shrink-0" />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Selected foods with adaptive gram steppers */}
                 {selectedFoods.length > 0 && (
@@ -1121,7 +1731,13 @@ export const VisualDiary: React.FC<VisualDiaryProps> = ({
                 disabled={isSaving}
                 className="w-full min-h-[48px] rounded-xl bg-[#1E6B4B] text-white text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#17553B] disabled:opacity-50 transition-colors"
               >
-                <span>{isSaving ? 'Salvataggio…' : 'Salva nel diario'}</span>
+                <span>
+                  {isSaving
+                    ? 'Salvataggio…'
+                    : editingMealId
+                      ? 'Salva modifiche'
+                      : 'Salva nel diario'}
+                </span>
               </button>
             </form>
           </div>

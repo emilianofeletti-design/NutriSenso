@@ -1,6 +1,6 @@
 {
   "name": "NutriSenso",
-  "description": "PWA italiana per l'alimentazione consapevole basata su linee guida CREA e Ministero della Salute, con chat nutrizionale, diario visivo, scanner Open Food Facts, alert allergeni e diario glicemico CGM.",
+  "description": "PWA italiana 100% deterministica e offline per l'alimentazione consapevole (CREA, SINU/LARN, SID/AMD, ESH/SIIA), con guida nutrizionale, diario pasti rapido, fabbisogno kcal, scanner Open Food Facts con semaforo allergeni, glicemia CGM, pressione arteriosa, riepilogo medico PDF e alto contrasto.",
   "requestFramePermissions": ["camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -1,4 +1,12 @@
-export type NavTab = 'chat' | 'diario' | 'scanner' | 'glicemia' | 'pressione' | 'profilo';
+export type NavTab =
+  | 'home'
+  | 'chat'
+  | 'diario'
+  | 'piano'
+  | 'scanner'
+  | 'glicemia'
+  | 'pressione'
+  | 'profilo';
 
 export type MealType = 'colazione' | 'pranzo' | 'cena' | 'spuntino';
 export type QualityTier = 'ottimo' | 'equilibrato' | 'occasionale';
@@ -16,6 +24,20 @@ export type BloodPressureArm = 'sinistro' | 'destro';
 export type BiologicalSex = 'donna' | 'uomo';
 export type ActivityLevel = 'sedentario' | 'leggero' | 'moderato' | 'attivo';
 export type WeightGoal = 'mantenimento' | 'calo_dolce' | 'calo_moderato';
+
+export type DietaryStyle = 'mediterraneo' | 'pescetariano' | 'vegetariano';
+export type SnackCadence = 'due_spuntini' | 'uno_spuntino';
+
+export interface WeeklyPlanPreferences {
+  dietaryStyle: DietaryStyle;
+  snackCadence: SnackCadence;
+  avoidRedMeat: boolean;
+  seedOffset: number;
+  dislikedFoods?: string[];
+  favoriteFoods?: string[];
+  dislikedTemplateIds?: string[];
+  favoriteTemplateIds?: string[];
+}
 
 export interface EnergyProfile {
   enabled: boolean;
@@ -146,6 +168,7 @@ export interface ScannedProductRecord {
 export interface CreaFoodItem {
   id: string;
   name: string;
+  aliases?: string[];
   category:
     | 'Cereali integrali e Pasta'
     | 'Legumi'
@@ -153,7 +176,8 @@ export interface CreaFoodItem {
     | 'Frutta fresca'
     | 'Pesce e Proteine'
     | 'Latte e Derivati'
-    | 'Olio e Frutta secca';
+    | 'Olio e Frutta secca'
+    | 'Dolci, Condimenti e Bevande';
   creaPortionGrams: number;
   creaPortionLabel: string;
   carbsPer100g: number;
@@ -161,8 +185,9 @@ export interface CreaFoodItem {
   fiberPer100g: number;
   proteinPer100g: number;
   fatPer100g: number;
+  saltPer100g?: number;
   glycemicIndex: number;
-  novaGroup: 1 | 2 | 3;
+  novaGroup: 1 | 2 | 3 | 4;
   allergens: string[];
   frequencyCrea: string;
   mindfulTip: string;

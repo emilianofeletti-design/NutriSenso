@@ -1,6 +1,6 @@
-# Verifica Licenze Software e Banche Dati Alimentari — NutriSenso
+# Verifica Licenze Software, Banche Dati e Fonti — NutriSenso
 
-Questo documento riassume le licenze verificate di tutte le librerie software incluse nel progetto e le condizioni legali di utilizzo delle banche dati nutrizionali per una distribuzione gratuita su GitHub.
+Questo documento riassume le licenze delle librerie software incluse nel progetto, le condizioni d'uso delle banche dati alimentari e le fonti scientifiche ufficiali citate, garantendo una distribuzione trasparente e gratuita su GitHub.
 
 ---
 
@@ -8,39 +8,48 @@ Questo documento riassume le licenze verificate di tutte le librerie software in
 
 Tutte le dipendenze installate usano licenze permissive (nessuna licenza GPL virale, nessun SDK a pagamento obbligatorio):
 
-| Pacchetto | Licenza | Distribuzione gratuita GitHub |
+| Pacchetto | Licenza | Note d'utilizzo |
 | :--- | :--- | :--- |
-| `react`, `react-dom` | MIT | Consentita |
-| `vite`, `@vitejs/plugin-react`, `vite-plugin-pwa` | MIT | Consentita |
-| `tailwindcss`, `@tailwindcss/vite`, `autoprefixer` | MIT | Consentita |
-| `express`, `esbuild`, `tsx`, `eslint` | MIT | Consentita |
-| `recharts`, `motion` | MIT | Consentita |
-| `lucide-react` | ISC | Consentita |
-| `dotenv` | BSD-2-Clause | Consentita |
-| `firebase` | Apache-2.0 | Consentita (piano Firebase Spark gratuito entro quote) |
-| `html5-qrcode` | Apache-2.0 | Consentita |
-| `@google/genai` | Apache-2.0 | Consentita (richiede API key server-side; verificare quote gratuite Gemini) |
-| `typescript`, `@firebase/eslint-plugin-security-rules` | Apache-2.0 | Consentita |
+| `react`, `react-dom`, `react-is` | MIT | UI e rendering |
+| `vite`, `@vitejs/plugin-react`, `vite-plugin-pwa` | MIT | Build PWA e Service Worker Workbox |
+| `tailwindcss`, `@tailwindcss/vite`, `autoprefixer` | MIT | Stili e modalità Alto Contrasto / Stampa |
+| `express`, `esbuild`, `tsx`, `eslint` | MIT | Server statico leggero e strumenti di build/lint |
+| `recharts`, `motion` | MIT | Grafici glicemia/pressione e micro-animazioni |
+| `lucide-react` | ISC | Set icone vettoriali |
+| `dotenv` | BSD-2-Clause | Caricamento opzionale variabili d'ambiente |
+| `firebase` | Apache-2.0 | Sync cloud opzionale (piano Spark gratuito entro quote) |
+| `html5-qrcode` | Apache-2.0 | Scansione codici a barre da fotocamera |
+| `typescript`, `@firebase/eslint-plugin-security-rules` | Apache-2.0 | Tipizzazione statica e audit regole Firestore |
+| `@google/genai` | Apache-2.0 | Presente nel template iniziale, **non invocato a runtime** (app 100% deterministica e zero-AI) |
 
 ---
 
 ## 2. Banche Dati Alimentari e Condizioni d'Uso
 
-### A. Open Food Facts Italia (`it.openfoodfacts.org`) — **Free con Attribuzione Obbligatoria**
+### A. Open Food Facts Italia (`it.openfoodfacts.org`) — **Gratuito con Attribuzione Obbligatoria**
 - **Licenza dati**: [Open Database License (ODbL 1.0)](https://opendatacommons.org/licenses/odbl/1-0/) e Database Contents License (DbCL).
 - **Licenza immagini prodotto**: Creative Commons Attribution-ShareAlike (CC BY-SA 3.0).
-- **Costo**: 100% gratuito, senza API key obbligatoria, consentito anche per progetti open-source e commerciali.
-- **Obblighi tecnici e legali rispettati da NutriSenso**:
+- **Costo e limiti**: 100% gratuito, senza API key obbligatoria; soggetto a normale utilizzo responsabile (rate limit).
+- **Obblighi rispettati da NutriSenso**:
   1. **Attribuzione visibile nell'interfaccia**: *"Contiene informazioni da Open Food Facts, disponibili con licenza Open Database License (ODbL)."* con link alla scheda prodotto originale.
-  2. **Header `User-Agent` identificativo**: impostato lato server (`NutriSensoPWA/1.0`) e personalizzabile con il tuo indirizzo email tramite variabile d'ambiente `OFF_USER_AGENT` prima del rilascio pubblico.
-  3. **Cache locale e rispetto rate limit**: cache lato client + Workbox per evitare richieste ripetute.
-  4. **Clausola Share-Alike**: finché l'app interroga le API in tempo reale e usa cache temporanee senza ridistribuire un database derivato pubblico modificato, il codice dell'app resta liberamente rilasciabile sotto licenza MIT.
+  2. **Cache locale e risparmio chiamate**: cache in `localStorage` + Service Worker Workbox (`StaleWhileRevalidate`) per evitare richieste ripetute e consentire la consultazione offline.
+  3. **Clausola Share-Alike**: l'app interroga le API in tempo reale con cache temporanee senza ridistribuire un database derivato modificato; il codice sorgente di NutriSenso resta rilasciabile sotto licenza MIT (`LICENSE`).
 
-### B. Tabelle Nutrizionali Offline (Alimenti di Base) — **Attenzione a CREA e BDA-IEO**
-- **CREA (Tabelle di Composizione degli Alimenti — `alimentinutrizione.it`)**:
-  - Le tabelle CREA **non** sono rilasciate con licenza Open Data libera (es. CC0 o CC-BY) per la ridistribuzione massiva del database in formato strutturato. È consentita la consultazione e la citazione scientifica delle **Linee Guida per una Sana Alimentazione** citando sempre la fonte (*CREA — Centro di ricerca Alimenti e Nutrizione*).
-- **BDA-IEO (Istituto Europeo di Oncologia — `bda.ieo.it`)**:
-  - La consultazione web è gratuita, ma l'ottenimento e il riutilizzo dei file strutturati del database richiede una richiesta formale / donazione alla Fondazione IEO-Monzino ETS e accordi dedicati. **Non deve essere copiato o ridistribuito in un repository GitHub pubblico senza autorizzazione.**
-- **Scelta adottata in NutriSenso per distribuzione GitHub 100% sicura**:
-  - La tabella offline inclusa in `src/data/italianFoods.ts` utilizza **valori nutrizionali medi di riferimento di pubblico dominio (USDA FoodData Central — licenza CC0 1.0 Public Domain)** e dati aperti **Open Food Facts (ODbL 1.0)**.
-  - Le **Linee Guida per una Sana Alimentazione (CREA / Ministero della Salute)** sono citate esclusivamente come riferimento bibliografico ed educativo per le porzioni standard, la frequenza alimentare mediterranea e il grado di trasformazione NOVA.
+### B. Tabelle Nutrizionali Offline (`src/data/italianFoods.ts`) — **100% Locali, Nessun Limite di Chiamate**
+- **Nessuna chiamata API verso CREA**: i dati nutrizionali di base usati nel diario e nelle tabelle offline sono integrati localmente nell'app, quindi sono gratuiti, istantanei e senza limiti di utilizzo.
+- **Attenzione a CREA e BDA-IEO**:
+  - **CREA (Tabelle di Composizione degli Alimenti — `alimentinutrizione.it`)**: non è rilasciato con licenza Open Data libera per la ridistribuzione massiva del database strutturato. È invece consentita la citazione scientifica delle **Linee Guida per una Sana Alimentazione** indicando la fonte (*CREA — Centro di ricerca Alimenti e Nutrizione*).
+  - **BDA-IEO (Istituto Europeo di Oncologia — `bda.ieo.it`)**: la consultazione web è gratuita, ma la ridistribuzione del database strutturato richiede accordi dedicati e **non** deve essere copiato in repository GitHub pubblici.
+- **Scelta adottata in NutriSenso**:
+  - `src/data/italianFoods.ts` utilizza **valori nutrizionali medi di riferimento di pubblico dominio (USDA FoodData Central — licenza CC0 1.0 Public Domain)** e dati aperti **Open Food Facts (ODbL 1.0)**.
+
+---
+
+## 3. Fonti Scientifiche Istituzionali Citate (Solo Riferimento Educativo)
+
+Le soglie orientative, le porzioni di riferimento e i testi educativi si basano esclusivamente sulla consultazione pubblica delle seguenti linee guida:
+- **CREA** — *Linee Guida per una Sana Alimentazione* (Revisione 2018)
+- **SINU** — *LARN (Livelli di Assunzione di Riferimento di Nutrienti ed Energia)*
+- **SID / AMD** — *Standard Italiani per la Cura del Diabete Mellito*
+- **ESH / SIIA** — *Linee Guida per la Gestione dell'Ipertensione Arteriosa*
+- **ESC / EAS** — *Linee Guida per la Gestione delle Dislipidemie*
