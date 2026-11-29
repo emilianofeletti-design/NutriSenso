@@ -24,6 +24,9 @@ import { ALLERGEN_CATALOG, HEALTH_CONDITIONS, MINDFUL_GOALS } from '../data/ital
 import {
   ACTIVITY_OPTIONS,
   calculateEnergyEstimate,
+  SPORT_DURATION_OPTIONS,
+  SPORT_FREQUENCY_OPTIONS,
+  SPORT_TYPE_OPTIONS,
   WEIGHT_GOAL_OPTIONS,
 } from '../services/energyCalculator';
 import {
@@ -37,6 +40,9 @@ import type {
   ActivityLevel,
   BiologicalSex,
   EnergyProfile,
+  SportDurationMinutes,
+  SportSessionsPerWeek,
+  SportType,
   UserProfile,
   WeightGoal,
 } from '../types/nutrition';
@@ -97,10 +103,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setDraft(profile);
   }, [profile]);
 
-  const energyEstimate = useMemo(() => calculateEnergyEstimate(energyProfile), [energyProfile]);
   const draftCapabilities = useMemo(
     () => getProfileCapabilities(draft, energyProfile.enabled),
     [draft, energyProfile.enabled],
+  );
+  const energyEstimate = useMemo(
+    () =>
+      calculateEnergyEstimate(energyProfile, {
+        hasDiabetesOrGlycemia: draftCapabilities.showGlycemia,
+        hasHypertension: draftCapabilities.showBloodPressure,
+        hasCholesterol: draftCapabilities.hasCholesterol,
+      }),
+    [
+      energyProfile,
+      draftCapabilities.showGlycemia,
+      draftCapabilities.showBloodPressure,
+      draftCapabilities.hasCholesterol,
+    ],
   );
   const activeModules = useMemo(
     () => getActiveFocusModules(draft, energyProfile),
@@ -807,7 +826,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs text-[#596B60] mb-1">
-                      Movimento quotidiano
+                      Stile di vita e movimento quotidiano (NEAT)
                     </label>
                     <select
                       value={energyProfile.activityLevel}
@@ -847,6 +866,110 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </div>
                 </div>
 
+                {/* Structured Sport & Exercise Section (ACSM / ISSN / SINU) */}
+                <div className="rounded-xl border border-[#E2D9C8] bg-white p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="block text-xs font-semibold text-[#14241B]">
+                        Attività sportiva o esercizio strutturato (ACSM / ISSN / SINU)
+                      </span>
+                      <span className="block text-[11px] text-[#596B60]">
+                        Adegua automaticamente dispendio calorico (MET), quota proteica (g/kg) e
+                        carboidrati per il recupero muscolare
+                      </span>
+                    </div>
+                    {energyEstimate.dailySportKcal > 0 && (
+                      <span className="text-xs font-mono font-semibold text-[#1E6B4B] bg-[#F2F8F4] border border-[#C8DFCE] rounded-lg px-2.5 py-1">
+                        +{energyEstimate.dailySportKcal} kcal/giorno medie
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="sm:col-span-1">
+                      <label className="block text-[11px] text-[#596B60] mb-1">
+                        Tipo di sport / esercizio
+                      </label>
+                      <select
+                        value={energyProfile.sportType ?? 'nessuno'}
+                        onChange={(e) => {
+                          const nextSport = e.target.value as SportType;
+                          onUpdateEnergyProfile({
+                            ...energyProfile,
+                            sportType: nextSport,
+                            sportSessionsPerWeek:
+                              nextSport === 'nessuno'
+                                ? 0
+                                : (energyProfile.sportSessionsPerWeek || 3) as SportSessionsPerWeek,
+                            sportDurationMinutes:
+                              (energyProfile.sportDurationMinutes || 45) as SportDurationMinutes,
+                          });
+                        }}
+                        className="w-full min-h-[42px] rounded-xl border border-[#D4DDD3] bg-[#FAFBF9] px-3 py-2 text-xs text-[#14241B]"
+                      >
+                        {SPORT_TYPE_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] text-[#596B60] mb-1">
+                        Frequenza settimanale
+                      </label>
+                      <select
+                        disabled={(energyProfile.sportType ?? 'nessuno') === 'nessuno'}
+                        value={
+                          (energyProfile.sportType ?? 'nessuno') === 'nessuno'
+                            ? 0
+                            : (energyProfile.sportSessionsPerWeek ?? 3)
+                        }
+                        onChange={(e) =>
+                          onUpdateEnergyProfile({
+                            ...energyProfile,
+                            sportSessionsPerWeek: Number(e.target.value) as SportSessionsPerWeek,
+                          })
+                        }
+                        className="w-full min-h-[42px] rounded-xl border border-[#D4DDD3] bg-[#FAFBF9] px-3 py-2 text-xs text-[#14241B] disabled:opacity-50"
+                      >
+                        {SPORT_FREQUENCY_OPTIONS.filter(
+                          (f) =>
+                            (energyProfile.sportType ?? 'nessuno') === 'nessuno' || f.sessions > 0,
+                        ).map((opt) => (
+                          <option key={opt.sessions} value={opt.sessions}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] text-[#596B60] mb-1">
+                        Durata media seduta
+                      </label>
+                      <select
+                        disabled={(energyProfile.sportType ?? 'nessuno') === 'nessuno'}
+                        value={energyProfile.sportDurationMinutes ?? 45}
+                        onChange={(e) =>
+                          onUpdateEnergyProfile({
+                            ...energyProfile,
+                            sportDurationMinutes: Number(e.target.value) as SportDurationMinutes,
+                          })
+                        }
+                        className="w-full min-h-[42px] rounded-xl border border-[#D4DDD3] bg-[#FAFBF9] px-3 py-2 text-xs text-[#14241B] disabled:opacity-50"
+                      >
+                        {SPORT_DURATION_OPTIONS.map((opt) => (
+                          <option key={opt.minutes} value={opt.minutes}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
                 {/* Live Calculated Summary */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
                   <div className="rounded-xl bg-white border border-[#E8DFD1] p-3">
@@ -863,7 +986,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     <span className="text-base font-semibold font-mono tabular-nums text-[#14241B]">
                       ~{energyEstimate.tdeeKcal} kcal
                     </span>
-                    <span className="text-[11px] text-[#596B60] block mt-0.5">Mantenimento</span>
+                    <span className="text-[11px] text-[#596B60] block mt-0.5">
+                      {energyEstimate.dailySportKcal > 0
+                        ? `Incl. +${energyEstimate.dailySportKcal} kcal sport`
+                        : 'Mantenimento'}
+                    </span>
                   </div>
                   <div className="rounded-xl bg-[#F2F8F4] border border-[#C8DFCE] p-3">
                     <span className="text-[11px] text-[#4F6256] block">Fascia consigliata</span>
@@ -873,14 +1000,31 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     <span className="text-[11px] text-[#4F6256] block mt-0.5">kcal / giorno</span>
                   </div>
                   <div className="rounded-xl bg-white border border-[#E8DFD1] p-3">
-                    <span className="text-[11px] text-[#596B60] block">Proteine utili</span>
+                    <span className="text-[11px] text-[#596B60] block">
+                      Proteine ({energyEstimate.proteinPerKgRef.toFixed(2)} g/kg)
+                    </span>
                     <span className="text-base font-semibold font-mono tabular-nums text-[#C4652D]">
                       ~{energyEstimate.proteinTargetGrams} g
                     </span>
                     <span className="text-[11px] text-[#596B60] block mt-0.5">
-                      Per proteggere i muscoli
+                      {energyProfile.age >= 65 ? 'Tutela over 65 (ESPEN)' : 'Tutela massa magra'}
                     </span>
                   </div>
+                </div>
+
+                {/* Scientific Macronutrient Distribution Bar */}
+                <div className="rounded-xl bg-white border border-[#E8DFD1] p-3 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-[#14241B]">
+                      Ripartizione Macronutrienti Calibrata (LARN 2024 / ESPEN / ISSN)
+                    </span>
+                    <span className="font-mono tabular-nums font-semibold text-[#1E6B4B]">
+                      CHO {energyEstimate.macroShares.carbsPct}% (~{energyEstimate.carbsTargetGrams}g) ·
+                      Prot {energyEstimate.macroShares.proteinPct}% (~{energyEstimate.proteinTargetGrams}g) ·
+                      Grassi {energyEstimate.macroShares.fatPct}% (~{energyEstimate.fatTargetGrams}g)
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#596B60]">{energyEstimate.scientificRationale}</p>
                 </div>
 
                 <p className="text-xs text-[#4A5B50] leading-relaxed">

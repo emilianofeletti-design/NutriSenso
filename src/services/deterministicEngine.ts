@@ -2842,7 +2842,7 @@ export function generateDeterministicGuidance(params: {
   }
 
   // =========================================================================
-  // 5. CALORIE INTAKE & GENTLE WEIGHT MANAGEMENT (BEFORE GENERIC "OGGI")
+  // 5. CALORIE INTAKE, MACRO DISTRIBUTION, SPORT & GENTLE WEIGHT MANAGEMENT
   // =========================================================================
   if (
     q.includes('calori') ||
@@ -2853,38 +2853,48 @@ export function generateDeterministicGuidance(params: {
     q.includes('perdere peso') ||
     q.includes('peso') ||
     q.includes('imc') ||
-    q.includes('bmi')
+    q.includes('bmi') ||
+    q.includes('sport') ||
+    q.includes('allenament') ||
+    q.includes('palestr') ||
+    q.includes('corsa') ||
+    q.includes('nuot') ||
+    q.includes('ciclis') ||
+    q.includes('macronutrient') ||
+    q.includes('ripartizion')
   ) {
-    if (energyProfile?.enabled) {
-      const est = calculateEnergyEstimate(energyProfile);
-      const todayStr = toLocalDateKey(new Date());
-      const todayKcal = recentMeals
-        .filter((m) => toLocalDateKey(new Date(m.eatenAt)) === todayStr)
-        .reduce((s, m) => s + resolveMealKcal(m, mealNutritionMap), 0);
-      const remaining = Math.max(0, est.targetKcalMid - todayKcal);
-
-      return {
-        reply: [
-          'Ecco il tuo bilancio energetico stimato (formula Mifflin-St Jeor, in ottica serena e sostenibile):',
-          `• Fabbisogno di mantenimento stimato (TDEE): ~${est.tdeeKcal} kcal/giorno · IMC: ${est.bmi} (${est.bmiLabel}).`,
-          `• Fascia giornaliera consigliata: ${est.targetKcalMin}–${est.targetKcalMax} kcal/giorno · Proteine utili per preservare i muscoli: ~${est.proteinTargetGrams}g/giorno.`,
-          `• Oggi hai registrato circa ${todayKcal} kcal${remaining > 0 ? ` (restano indicativamente ~${remaining} kcal nella fascia)` : ''}.`,
-          '\n3 strategie CREA per calare gradualmente senza soffrire la fame:',
-          '1. Inizia pranzo e cena con una porzione abbondante di verdure: riempiono bene e aiutano anche la glicemia.',
-          '2. Inserisci una fonte proteica ad ogni pasto (pesce, legumi, uova, pollo, yogurt bianco) e misura l’olio EVO a cucchiai (1 cucchiaio = ~90 kcal).',
-          '3. Abbina 15–30 minuti di camminata tranquilla quasi ogni giorno.',
-          `\n${est.safetyNote}`,
-        ].join('\n'),
-        allergenAlert: '',
-      };
-    }
+    const clinicalCtx = {
+      hasDiabetesOrGlycemia: hasDiabetes,
+      hasHypertension,
+      hasCholesterol,
+    };
+    const effectiveEnergy = energyProfile?.enabled
+      ? energyProfile
+      : { ...(energyProfile ?? DEFAULT_ENERGY_PROFILE), weightGoal: 'mantenimento' as const };
+    const est = calculateEnergyEstimate(effectiveEnergy, clinicalCtx);
+    const todayStr = toLocalDateKey(new Date());
+    const todayKcal = recentMeals
+      .filter((m) => toLocalDateKey(new Date(m.eatenAt)) === todayStr)
+      .reduce((s, m) => s + resolveMealKcal(m, mealNutritionMap), 0);
+    const remaining = Math.max(0, est.targetKcalMid - todayKcal);
 
     return {
       reply: [
-        'Anche un calo graduale del 5–10% del peso porta grandi benefici a glicemia, pressione ed energia quotidiana — senza diete punitive.',
-        '• Puoi attivare il calcolatore facoltativo delle kcal nella scheda "Profilo" (sezione "Fabbisogno Energetico & Gestione del Peso"): inserendo età, altezza, peso e livello di movimento, NutriSenso stima una fascia calorica sicura e mostra automaticamente le kcal nel Diario.',
-        '• Consigli pratici immediati (CREA): riempi metà piatto di verdure, scegli cereali integrali e legumi, dosa l’olio extravergine con il cucchiaio ed evita bevande zuccherate e snack confezionati.',
-        '\nPer un piano nutrizionale dimagrante personalizzato, soprattutto in presenza di diabete o terapia farmacologica, confrontati sempre con il medico o nutrizionista.',
+        'Ecco il tuo bilancio energetico e la ripartizione scientifica dei macronutrienti (Mifflin-St Jeor + LARN V Rev. 2024 / ESPEN / ISSN):',
+        `• Fabbisogno di mantenimento (TDEE): ~${est.tdeeKcal} kcal/giorno${
+          est.dailySportKcal > 0 ? ` (incluso +${est.dailySportKcal} kcal/giorno medie da attività sportiva)` : ''
+        } · IMC: ${est.bmi} (${est.bmiLabel}).`,
+        `• Fascia giornaliera consigliata: ${est.targetKcalMin}–${est.targetKcalMax} kcal/giorno (~${est.targetKcalMid} kcal target).`,
+        `• Ripartizione macronutrienti personalizzata: Carboidrati ${est.macroShares.carbsPct}% (~${est.carbsTargetGrams}g) · Proteine ${est.macroShares.proteinPct}% (~${est.proteinTargetGrams}g, pari a ${est.proteinPerKgRef.toFixed(2)} g/kg) · Grassi buoni ${est.macroShares.fatPct}% (~${est.fatTargetGrams}g).`,
+        `• Base scientifica applicata: ${est.scientificRationale}.`,
+        `• Oggi hai registrato circa ${todayKcal} kcal${remaining > 0 ? ` (restano indicativamente ~${remaining} kcal nella fascia)` : ''}.`,
+        '\n3 indicazioni pratiche dalle linee guida ufficiali (CREA / SINU / ACSM):',
+        '1. Inizia pranzo e cena con una porzione generosa di verdure di stagione condite con olio EVO a crudo.',
+        '2. Distribuisci le proteine in tutti i pasti principali (pesce azzurro, legumi, uova, carni bianche o latticini freschi) per stimolare la sintesi muscolare.',
+        est.dailySportKcal > 0
+          ? '3. Nei giorni di allenamento inserisci una quota di carboidrati complessi integrali e una fonte proteica magra entro 1–2 ore dalla seduta, curando l’idratazione.'
+          : '3. Abbina 20–30 minuti di camminata a passo svelto quasi ogni giorno (puoi configurare anche uno sport specifico nella scheda "Profilo").',
+        `\n${est.safetyNote}`,
       ].join('\n'),
       allergenAlert: '',
     };
@@ -2929,7 +2939,13 @@ export function generateDeterministicGuidance(params: {
       }, 0),
     );
 
-    const est = energyProfile?.enabled ? calculateEnergyEstimate(energyProfile) : null;
+    const est = energyProfile?.enabled
+      ? calculateEnergyEstimate(energyProfile, {
+          hasDiabetesOrGlycemia: hasDiabetes,
+          hasHypertension,
+          hasCholesterol,
+        })
+      : null;
     const targetKcal = est ? est.targetKcalMid : 2000;
     const targetProtein = est ? est.proteinTargetGrams : 65;
     const remainingKcal = Math.max(0, targetKcal - todayKcal);

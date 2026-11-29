@@ -24,6 +24,14 @@ export type BloodPressureArm = 'sinistro' | 'destro';
 export type BiologicalSex = 'donna' | 'uomo';
 export type ActivityLevel = 'sedentario' | 'leggero' | 'moderato' | 'attivo';
 export type WeightGoal = 'mantenimento' | 'calo_dolce' | 'calo_moderato';
+export type SportType =
+  | 'nessuno'
+  | 'camminata_posturale'
+  | 'aerobico_endurance'
+  | 'forza_pesi'
+  | 'misto_squadra';
+export type SportSessionsPerWeek = 0 | 2 | 3 | 4 | 5 | 6;
+export type SportDurationMinutes = 30 | 45 | 60 | 90;
 
 export type DietaryStyle = 'mediterraneo' | 'pescetariano' | 'vegetariano';
 export type SnackCadence = 'due_spuntini' | 'uno_spuntino';
@@ -47,6 +55,9 @@ export interface EnergyProfile {
   weightKg: number;
   activityLevel: ActivityLevel;
   weightGoal: WeightGoal;
+  sportType?: SportType;
+  sportSessionsPerWeek?: SportSessionsPerWeek;
+  sportDurationMinutes?: SportDurationMinutes;
 }
 
 export interface MealNutritionExtra {

@@ -3257,6 +3257,7 @@ function instantiateMeal(
   slotLabel: string,
   slotTargetKcal: number,
   macroAdj: MacroBalanceAdjustments,
+  targetCarbShare: number,
   profile: UserProfile,
   energyProfile: EnergyProfile,
 ): PlannedMealInstance {
@@ -3269,13 +3270,13 @@ function instantiateMeal(
   // Protect glycemic load when Diabetes/Glycemia focus is active: cap starch upward scaling
   // and shift any extra energy requirement onto proteins, healthy fats (EVO/nuts) and vegetables.
   const effectiveCarbMult = caps.showGlycemia
-    ? Math.min(1.0, macroAdj.carbMult * 0.94)
+    ? Math.min(1.12, macroAdj.carbMult)
     : macroAdj.carbMult;
   const effectiveProtMult = caps.showGlycemia
-    ? Math.max(1.03, macroAdj.proteinMult)
+    ? Math.max(0.98, macroAdj.proteinMult)
     : macroAdj.proteinMult;
   const effectiveFatMult = caps.showGlycemia
-    ? Math.max(1.03, macroAdj.fatMult)
+    ? Math.max(0.98, macroAdj.fatMult)
     : macroAdj.fatMult;
 
   const ingredients = tpl.ingredients.map((ing) => {
@@ -3288,7 +3289,7 @@ function instantiateMeal(
     if (role === 'carb') {
       roleMult = slotScale * effectiveCarbMult;
       if (caps.showGlycemia && slotOverride !== 'spuntino') {
-        roleMult = Math.min(roleMult, slotScale * 0.95);
+        roleMult = Math.min(roleMult, slotScale * 1.05);
       }
     } else if (role === 'protein') {
       roleMult = slotScale * effectiveProtMult;
@@ -3328,10 +3329,8 @@ function instantiateMeal(
   let carbsGrams = Math.round(rawCarbs * norm);
   // Hard clinical glycemic safety cap per meal for Diabetes/Glycemia focus
   if (caps.showGlycemia) {
-    const maxSafeMealCarbs =
-      slotOverride === 'spuntino'
-        ? Math.round((slotTargetKcal * 0.45) / 4)
-        : Math.round((slotTargetKcal * 0.44) / 4);
+    const safeShareCap = Math.max(0.47, targetCarbShare + 0.03);
+    const maxSafeMealCarbs = Math.round((slotTargetKcal * safeShareCap) / 4);
     if (carbsGrams > maxSafeMealCarbs) {
       carbsGrams = maxSafeMealCarbs;
     }
@@ -3585,9 +3584,13 @@ export function generateWeeklyMealPlan(
     ? energyProfile
     : { ...energyProfile, weightGoal: 'mantenimento' };
 
-  const energyEstimate = calculateEnergyEstimate(effectiveEnergyProfile);
   const effectiveAllergens = getEffectiveAllergens(profile);
   const caps = getProfileCapabilities(profile, energyProfile.enabled);
+  const energyEstimate = calculateEnergyEstimate(effectiveEnergyProfile, {
+    hasDiabetesOrGlycemia: caps.showGlycemia,
+    hasHypertension: caps.showBloodPressure,
+    hasCholesterol: caps.hasCholesterol,
+  });
   const { matchedCategories: excludedCategories, displayLabels: excludedDislikes } =
     resolveFoodPreferenceKeywords(prefs.dislikedFoods);
   const {
@@ -4176,12 +4179,12 @@ export function generateWeeklyMealPlan(
     }
   }
 
-  // Target daily LARN macro shares (Diabetes/Glycemia uses gentle lower-carb Mediterranean 42% CHO / 22% Prot / 36% Fat;
-  // standard LARN uses 46% CHO / 21% Prot / 33% Fat)
+  // Dynamic LARN / ESPEN (65+) / ISSN (Sport) / SID-AMD (Diabetes) macro shares derived
+  // from the person's physiological protein requirement (g/kg), age, sport & clinical context
   const targetDailyKcal = Math.round(energyEstimate.targetKcalMid / 5) * 5;
-  const targetCarbShare = caps.showGlycemia ? 0.42 : 0.46;
-  const targetProtShare = caps.showGlycemia ? 0.22 : 0.21;
-  const targetFatShare = caps.showGlycemia ? 0.36 : 0.33;
+  const targetCarbShare = energyEstimate.macroShares.carbsPct / 100;
+  const targetProtShare = energyEstimate.macroShares.proteinPct / 100;
+  const targetFatShare = energyEstimate.macroShares.fatPct / 100;
 
   const targetDayCarbsGrams = Math.round((targetDailyKcal * targetCarbShare) / 4);
   const targetDayProtGrams = Math.round((targetDailyKcal * targetProtShare) / 4);
@@ -4221,12 +4224,12 @@ export function generateWeeklyMealPlan(
     const preProtShare = preProtKcal / preTotalMacroKcal;
     const preFatShare = preFatKcal / preTotalMacroKcal;
 
-    // 3. Compute macro-role multipliers so swapping a high-carb/high-fat/high-protein dish
-    // or toggling 1 vs 2 snacks automatically rebalances ingredient portions to keep LARN macro shares steady
+    // 3. Compute macro-role multipliers so swapping a high-carb/high-fat/high-protein dish,
+    // changing sport/age/sex profile, or toggling 1 vs 2 snacks automatically rebalances ingredient portions
     const macroAdj: MacroBalanceAdjustments = {
-      carbMult: Math.min(1.25, Math.max(0.76, targetCarbShare / Math.max(0.15, preCarbShare))),
-      proteinMult: Math.min(1.28, Math.max(0.78, targetProtShare / Math.max(0.1, preProtShare))),
-      fatMult: Math.min(1.25, Math.max(0.76, targetFatShare / Math.max(0.15, preFatShare))),
+      carbMult: Math.min(1.42, Math.max(0.68, targetCarbShare / Math.max(0.15, preCarbShare))),
+      proteinMult: Math.min(1.48, Math.max(0.68, targetProtShare / Math.max(0.1, preProtShare))),
+      fatMult: Math.min(1.42, Math.max(0.68, targetFatShare / Math.max(0.15, preFatShare))),
     };
 
     const dayMeals: PlannedMealInstance[] = slots.map((s, idx) =>
@@ -4237,6 +4240,7 @@ export function generateWeeklyMealPlan(
         s.slotLabel,
         rawSlotTargets[idx],
         macroAdj,
+        targetCarbShare,
         profile,
         energyProfile,
       ),
@@ -4247,34 +4251,39 @@ export function generateWeeklyMealPlan(
     const mainMealIndices = dayMeals
       .map((m, idx) => (m.slot === 'pranzo' || m.slot === 'cena' ? idx : -1))
       .filter((idx) => idx >= 0);
-    const allCarbEligibleIndices = dayMeals
-      .map((m, idx) => (m.slot === 'pranzo' || m.slot === 'cena' || m.slot === 'colazione' ? idx : -1))
-      .filter((idx) => idx >= 0);
+    const allMealIndices = dayMeals.map((_, idx) => idx);
 
     if (mainMealIndices.length > 0) {
       let carbDiff = targetDayCarbsGrams - dayMeals.reduce((s, m) => s + m.carbsGrams, 0);
-      for (const idx of [...mainMealIndices, ...allCarbEligibleIndices]) {
+      const safeShareCap = Math.max(0.48, targetCarbShare + 0.04);
+      for (const idx of [...mainMealIndices, ...allMealIndices]) {
         if (carbDiff === 0) break;
         const m = dayMeals[idx];
-        const maxSafe = caps.showGlycemia ? Math.round((m.kcal * 0.45) / 4) : 220;
-        const nextVal = Math.min(maxSafe, Math.max(10, m.carbsGrams + carbDiff));
+        const maxSafe = caps.showGlycemia ? Math.round((m.kcal * safeShareCap) / 4) : 250;
+        const nextVal = Math.min(maxSafe, Math.max(6, m.carbsGrams + carbDiff));
         const applied = nextVal - m.carbsGrams;
         m.carbsGrams = nextVal;
         carbDiff -= applied;
       }
 
-      const curProt = dayMeals.reduce((s, m) => s + m.proteinGrams, 0);
-      const protDiff = targetDayProtGrams - curProt;
-      if (protDiff !== 0) {
-        const m1 = dayMeals[mainMealIndices[mainMealIndices.length - 1]];
-        m1.proteinGrams = Math.max(8, m1.proteinGrams + protDiff);
+      let protDiff = targetDayProtGrams - dayMeals.reduce((s, m) => s + m.proteinGrams, 0);
+      for (const idx of [...mainMealIndices.slice().reverse(), ...allMealIndices]) {
+        if (protDiff === 0) break;
+        const m = dayMeals[idx];
+        const nextVal = Math.max(4, m.proteinGrams + protDiff);
+        const applied = nextVal - m.proteinGrams;
+        m.proteinGrams = nextVal;
+        protDiff -= applied;
       }
 
-      const curFat = dayMeals.reduce((s, m) => s + m.fatGrams, 0);
-      const fatDiff = targetDayFatGrams - curFat;
-      if (fatDiff !== 0) {
-        const m0 = dayMeals[mainMealIndices[0]];
-        m0.fatGrams = Math.max(4, m0.fatGrams + fatDiff);
+      let fatDiff = targetDayFatGrams - dayMeals.reduce((s, m) => s + m.fatGrams, 0);
+      for (const idx of [...mainMealIndices, ...allMealIndices]) {
+        if (fatDiff === 0) break;
+        const m = dayMeals[idx];
+        const nextVal = Math.max(3, m.fatGrams + fatDiff);
+        const applied = nextVal - m.fatGrams;
+        m.fatGrams = nextVal;
+        fatDiff -= applied;
       }
     }
 
@@ -4444,9 +4453,14 @@ export function generateWeeklyMealPlan(
         : `Gestione peso (mantenimento attivo): porzioni calibrate su ${energyEstimate.targetKcalMin}–${energyEstimate.targetKcalMax} kcal/giorno`;
 
   const personalPrinciples: string[] = [
-    `${weightGoalText} con ~${energyEstimate.proteinTargetGrams}g di proteine (formula Mifflin-St Jeor + tutela muscolare${
-      energyProfile.age >= 65 ? ' over 65' : ''
-    }).`,
+    `${weightGoalText} · Fabbisogno proteico fisiologico ~${energyEstimate.proteinTargetGrams}g/die (${energyEstimate.proteinPerKgRef.toFixed(2)} g/kg, ${
+      energyProfile.age >= 65 ? 'protocollo ESPEN/PROT-AGE over 65 anti-sarcopenia' : 'SINU-LARN V Rev. 2024'
+    }) · Ripartizione macro: CHO ${energyEstimate.macroShares.carbsPct}% · Prot ${energyEstimate.macroShares.proteinPct}% · Grassi ${energyEstimate.macroShares.fatPct}%.`,
+    ...(energyEstimate.dailySportKcal > 0
+      ? [
+          `Integrazione sportiva (ACSM / ISSN): +${energyEstimate.dailySportKcal} kcal/giorno medie per supportare glicogeno muscolare, recupero plastico e idratazione.`,
+        ]
+      : []),
     'Rotazione proteica settimanale basata sulle Linee Guida CREA (Revisione 2018) e SINU-LARN: zero insaccati o cibi ultra-processati (NOVA 4).',
   ];
 
