@@ -685,7 +685,15 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
                 <button
                   key={sc.id}
                   type="button"
-                  onClick={() => setPrefs((prev) => ({ ...prev, snackCadence: sc.id }))}
+                  onClick={() => {
+                    if (prefs.snackCadence === sc.id) return;
+                    setPrefs((prev) => ({ ...prev, snackCadence: sc.id }));
+                    setRotationNotice(
+                      sc.id === 'uno_spuntino'
+                        ? `Passato a 1 spuntino: grammature dei 4 pasti ricalcolate in automatico per mantenere invariate ~${plan.avgDailyKcal} kcal/giorno e la distribuzione macro LARN (CHO ${larnMacroShares.carbsPct}% · Prot ${larnMacroShares.proteinPct}% · Grassi ${larnMacroShares.fatPct}%).`
+                        : `Passato a 2 spuntini: grammature dei 5 pasti ricalcolate in automatico per mantenere invariate ~${plan.avgDailyKcal} kcal/giorno e la distribuzione macro LARN (CHO ${larnMacroShares.carbsPct}% · Prot ${larnMacroShares.proteinPct}% · Grassi ${larnMacroShares.fatPct}%).`,
+                    );
+                  }}
                   className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                     prefs.snackCadence === sc.id
                       ? 'bg-white text-[#1F2922] shadow-xs font-semibold'
@@ -1310,9 +1318,11 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
               <span aria-hidden="true">·</span>
               <span>CHO {activeDay.totals.carbsGrams}g</span>
               <span aria-hidden="true">·</span>
-              <span className="font-semibold text-[#1E6B4B]">Fibre {activeDay.totals.fiberGrams}g</span>
-              <span aria-hidden="true">·</span>
               <span>Prot {activeDay.totals.proteinGrams}g</span>
+              <span aria-hidden="true">·</span>
+              <span>Grassi {activeDay.totals.fatGrams}g</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-semibold text-[#1E6B4B]">Fibre {activeDay.totals.fiberGrams}g</span>
             </div>
           </div>
 
@@ -1881,7 +1891,7 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
                         <div className="max-h-[320px] overflow-y-auto pr-1 space-y-1.5">
                           {alternatives.map((alt) => {
                             const altIsFav = favoriteTemplateSet.has(alt.id);
-                            const altKcal = Math.round(alt.baseKcal * plan.scaleFactor);
+                            const altKcal = meal.kcal;
                             const changesCategory =
                               isMainSlot &&
                               alt.proteinCategory &&
@@ -1907,7 +1917,7 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
                                         {PROTEIN_CATEGORY_LABELS[alt.proteinCategory]} ·
                                       </span>
                                     )}
-                                    <span>{altKcal} kcal</span>
+                                    <span>Calibrato a {altKcal} kcal</span>
                                     <span>·</span>
                                     <span>{alt.prepMinutes} min</span>
                                     {changesCategory && (

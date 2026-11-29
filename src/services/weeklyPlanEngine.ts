@@ -3149,26 +3149,86 @@ function applyCompatibleOptionSwapToTemplate(
 }
 
 function roundGrams(grams: number): number {
-  if (grams <= 25) return Math.max(5, Math.round(grams));
-  if (grams <= 95) return Math.round(grams / 5) * 5;
-  return Math.round(grams / 10) * 10;
+  if (grams <= 25) return Math.max(4, Math.round(grams));
+  return Math.round(grams / 5) * 5;
 }
 
-function isCaloricIngredientForScaling(ing: PlanIngredient): boolean {
-  if (ing.scalable) return true;
-  if (ing.baseGrams <= 3) return false; // spices / cinnamon / herbs
-  if (ing.aisle === 'Legumi e cereali integrali' || ing.aisle === 'Pesce, carne e uova') {
-    return true;
+type IngredientMacroRole = 'carb' | 'protein' | 'fat' | 'legume_mix' | 'veg' | 'spice';
+
+function classifyIngredientMacroRole(ing: PlanIngredient): IngredientMacroRole {
+  if (ing.baseGrams <= 3) return 'spice';
+  const n = normalizeForMatch(ing.name);
+  if (
+    /\b(olio|burro|tahina|crema\s+di\s+(mandorl|nocciol|arachid|pistacch)|semi\s+di|noci|mandorl|nocciol|pistacch|anacard|pinol|avocado|cioccolat|cocco\s+rape|olive)\b/.test(
+      n,
+    )
+  ) {
+    return 'fat';
   }
-  if (ing.aisle === 'Latticini e dispensa') {
-    return true;
+  if (ing.aisle === 'Pesce, carne e uova') return 'protein';
+  if (
+    /\b(yogurt|skyr|kefir|ricotta|fiocchi\s+di\s+latte|primo\s+sale|mozzarella|feta|stracchino|robiola|crescenza|parmigiano|grana|pecorino|tofu|tempeh|edamame|lupini|albume|uov|tonno|salmone|sgombro|bresaola|tacchino|pollo)\b/.test(
+      n,
+    )
+  ) {
+    return 'protein';
   }
-  const norm = normalizeForMatch(ing.name);
-  // Starchy or energy-dense produce (potatoes, avocado, chestnuts, figs, banana, fresh fruit in snacks)
-  if (/\b(patat|avocado|castagn|fich|banan|uva|cachi|melogran|mela|pera|aranci|kiwi|fragol|mirtill|lampon|pesc|albicocc|ciliegi|prun)\b/.test(norm)) {
-    return true;
+  if (
+    /\b(ceci|lenticchie|fagioli|cannellini|borlotti|piselli|fave|cicerchie|soia|hummus)\b/.test(n)
+  ) {
+    return 'legume_mix';
   }
-  return false;
+  if (
+    ing.aisle === 'Legumi e cereali integrali' ||
+    /\b(patat|castagn|pane|fette|gallette|taralli|fiocchi|avena|orzo|farro|riso|quinoa|miglio|grano|couscous|fregola|polenta|pasta|spaghetti|penne|fusilli|maccheroni|mela|pera|aranci|banan|fich|uva|kiwi|fragol|mirtill|lampon|pesc|albicocc|ciliegi|prun|melogran|cachi|bevanda\s+di)\b/.test(
+      n,
+    )
+  ) {
+    return 'carb';
+  }
+  return 'veg';
+}
+
+export const SLOT_KCAL_SHARES: Record<
+  'due_spuntini' | 'uno_spuntino',
+  Record<'colazione' | 'spuntino_mattina' | 'pranzo' | 'merenda' | 'cena', number>
+> = {
+  due_spuntini: {
+    colazione: 0.2,
+    spuntino_mattina: 0.08,
+    pranzo: 0.34,
+    merenda: 0.08,
+    cena: 0.3,
+  },
+  uno_spuntino: {
+    colazione: 0.22,
+    spuntino_mattina: 0,
+    pranzo: 0.37,
+    merenda: 0.09,
+    cena: 0.32,
+  },
+};
+
+export function getSlotTargetKcal(
+  targetDailyKcal: number,
+  snackCadence: 'due_spuntini' | 'uno_spuntino',
+  slotKeyOrType: string,
+): number {
+  const shares = SLOT_KCAL_SHARES[snackCadence];
+  let share = shares.pranzo;
+  if (slotKeyOrType.includes('colazione')) share = shares.colazione;
+  else if (slotKeyOrType.includes('spuntino_mattina')) share = shares.spuntino_mattina;
+  else if (slotKeyOrType.includes('merenda') || slotKeyOrType === 'spuntino') {
+    share = snackCadence === 'due_spuntini' ? shares.merenda : shares.merenda;
+  } else if (slotKeyOrType.includes('cena')) share = shares.cena;
+  else if (slotKeyOrType.includes('pranzo')) share = shares.pranzo;
+  return Math.max(85, Math.round((targetDailyKcal * share) / 5) * 5);
+}
+
+interface MacroBalanceAdjustments {
+  carbMult: number;
+  proteinMult: number;
+  fatMult: number;
 }
 
 function buildClinicalNote(
@@ -3195,38 +3255,60 @@ function instantiateMeal(
   dayIndex: number,
   slotOverride: MealType,
   slotLabel: string,
-  mealScaleFactor: number,
+  slotTargetKcal: number,
+  macroAdj: MacroBalanceAdjustments,
   profile: UserProfile,
   energyProfile: EnergyProfile,
 ): PlannedMealInstance {
   const caps = getProfileCapabilities(profile, energyProfile.enabled);
-  // When Diabetes/Glycemia goal is active, gently moderate starchy cereal portions (~0.92x)
-  // while keeping vegetables and proteins intact for a steadier post-prandial glycemic curve.
-  const carbMod = caps.showGlycemia && slotOverride !== 'spuntino' ? 0.92 : 1;
+  const baseKcalSafe = Math.max(80, tpl.baseKcal);
+  // Per-slot scale factor so any recipe chosen for this slot (or after switching 1 vs 2 snacks)
+  // is calibrated directly to this slot's exact LARN calorie budget.
+  const slotScale = Math.min(1.85, Math.max(0.62, slotTargetKcal / baseKcalSafe));
+
+  // Protect glycemic load when Diabetes/Glycemia focus is active: cap starch upward scaling
+  // and shift any extra energy requirement onto proteins, healthy fats (EVO/nuts) and vegetables.
+  const effectiveCarbMult = caps.showGlycemia
+    ? Math.min(1.0, macroAdj.carbMult * 0.94)
+    : macroAdj.carbMult;
+  const effectiveProtMult = caps.showGlycemia
+    ? Math.max(1.03, macroAdj.proteinMult)
+    : macroAdj.proteinMult;
+  const effectiveFatMult = caps.showGlycemia
+    ? Math.max(1.03, macroAdj.fatMult)
+    : macroAdj.fatMult;
 
   const ingredients = tpl.ingredients.map((ing) => {
-    const isStarch =
-      ing.aisle === 'Legumi e cereali integrali' &&
-      !normalizeForMatch(ing.name).match(/ceci|lenticchie|fagioli|piselli|fave|lupini|edamame|tofu|soia/);
-    const canScale = isCaloricIngredientForScaling(ing);
-    const isVegSide = ing.aisle === 'Ortofrutta fresca' && !canScale;
+    const role = classifyIngredientMacroRole(ing);
+    if (role === 'spice') {
+      return { name: ing.name, grams: ing.baseGrams, aisle: ing.aisle };
+    }
 
-    // Primary scalable ingredients (grains, proteins, dairy, nuts, fruit) absorb the calorie target directly;
-    // non-starchy vegetables scale gently when portions increase so the plate stays generous.
-    const rawIngScale = canScale
-      ? ing.scalable
-        ? mealScaleFactor * (isStarch ? carbMod : 1)
-        : 1 + (mealScaleFactor - 1) * 0.85
-      : isVegSide && mealScaleFactor > 1.05
-        ? 1 + (mealScaleFactor - 1) * 0.35
-        : 1;
+    let roleMult = 1;
+    if (role === 'carb') {
+      roleMult = slotScale * effectiveCarbMult;
+      if (caps.showGlycemia && slotOverride !== 'spuntino') {
+        roleMult = Math.min(roleMult, slotScale * 0.95);
+      }
+    } else if (role === 'protein') {
+      roleMult = slotScale * effectiveProtMult;
+    } else if (role === 'fat') {
+      roleMult = slotScale * effectiveFatMult;
+    } else if (role === 'legume_mix') {
+      roleMult = slotScale * ((effectiveCarbMult + effectiveProtMult) / 2);
+    } else {
+      // Non-starchy vegetables: scale up gently when meal budget increases, never shrink below base
+      roleMult = slotScale > 1.04 ? 1 + (slotScale - 1) * 0.45 : 1;
+    }
+
+    const nextGrams =
+      Math.abs(roleMult - 1) >= 0.025
+        ? roundGrams(ing.baseGrams * roleMult)
+        : ing.baseGrams;
 
     return {
       name: ing.name,
-      grams:
-        Math.abs(rawIngScale - 1) >= 0.03
-          ? roundGrams(ing.baseGrams * rawIngScale)
-          : ing.baseGrams,
+      grams: nextGrams,
       aisle: ing.aisle,
     };
   });
@@ -3235,13 +3317,36 @@ function instantiateMeal(
     .map((ing) => `${ing.name} ${ing.grams}g`)
     .join(' · ');
 
-  const macroFactor = mealScaleFactor;
-  const carbsGrams = Math.round(tpl.baseCarbs * macroFactor * (caps.showGlycemia ? 0.94 : 1));
-  const proteinGrams = Math.round(tpl.baseProtein * macroFactor);
-  const fatGrams = Math.round(tpl.baseFat * macroFactor);
-  const adjustedKcal = Math.round(
-    (tpl.baseKcal * macroFactor - Math.max(0, Math.round(tpl.baseCarbs * macroFactor) - carbsGrams) * 4) / 5,
-  ) * 5;
+  // Compute preliminary macros scaled by slotScale and macro-role multipliers
+  const rawCarbs = Math.max(4, tpl.baseCarbs * slotScale * effectiveCarbMult);
+  const rawProt = Math.max(2, tpl.baseProtein * slotScale * effectiveProtMult);
+  const rawFat = Math.max(2, tpl.baseFat * slotScale * effectiveFatMult);
+  const rawMacroKcal = Math.max(1, rawCarbs * 4 + rawProt * 4 + rawFat * 9);
+
+  // Normalize to slotTargetKcal so meal kcal & macros remain 100% iso-caloric across any dish swap or snack cadence
+  const norm = slotTargetKcal / rawMacroKcal;
+  let carbsGrams = Math.round(rawCarbs * norm);
+  // Hard clinical glycemic safety cap per meal for Diabetes/Glycemia focus
+  if (caps.showGlycemia) {
+    const maxSafeMealCarbs =
+      slotOverride === 'spuntino'
+        ? Math.round((slotTargetKcal * 0.45) / 4)
+        : Math.round((slotTargetKcal * 0.44) / 4);
+    if (carbsGrams > maxSafeMealCarbs) {
+      carbsGrams = maxSafeMealCarbs;
+    }
+  }
+  const proteinGrams = Math.round(rawProt * norm);
+  const remainingKcalForFat = Math.max(18, slotTargetKcal - carbsGrams * 4 - proteinGrams * 4);
+  const fatGrams = Math.max(2, Math.round(remainingKcalForFat / 9));
+
+  const fiberScale = slotScale * Math.max(0.95, (effectiveCarbMult + effectiveProtMult) / 2);
+  const fiberGrams = Math.round(tpl.baseFiber * fiberScale * 10) / 10;
+  const sugarsRatio = tpl.baseCarbs > 0 ? Math.min(0.85, tpl.baseSugars / tpl.baseCarbs) : 0.2;
+  const sugarsGrams = Math.min(
+    carbsGrams,
+    Math.round(carbsGrams * sugarsRatio * (caps.showGlycemia ? 0.9 : 1)),
+  );
 
   return {
     slotKey: `${dayIndex}-${slotLabel.toLowerCase().replace(/\s+/g, '_')}`,
@@ -3253,10 +3358,10 @@ function instantiateMeal(
     proteinLabel: tpl.proteinCategory ? PROTEIN_CATEGORY_LABELS[tpl.proteinCategory] : undefined,
     ingredientsSummary,
     ingredients,
-    kcal: Math.max(80, adjustedKcal),
+    kcal: slotTargetKcal,
     carbsGrams,
-    fiberGrams: Math.round(tpl.baseFiber * macroFactor * 10) / 10,
-    sugarsGrams: Math.round(tpl.baseSugars * macroFactor * (caps.showGlycemia ? 0.94 : 1)),
+    fiberGrams,
+    sugarsGrams,
     proteinGrams,
     fatGrams,
     glycemicImpact: tpl.glycemicImpact,
@@ -3622,24 +3727,28 @@ export function generateWeeklyMealPlan(
     indexExpr: number,
     avoidIds?: Set<string>,
   ): PlanMealTemplate => {
-    if (avoidIds && safePool.length > 1) {
-      for (let probe = 0; probe < safePool.length; probe++) {
-        const candidateIdx = (indexExpr + probe) % Math.max(1, basePool.length);
-        const baseCand = basePool[candidateIdx];
-        const adapted = baseCand ? safeById.get(baseCand.id) : undefined;
-        if (adapted && !avoidIds.has(adapted.id)) return adapted;
+    const safeLen = safePool.length;
+    const baseLen = basePool.length;
+    if (avoidIds && safeLen > 1) {
+      if (baseLen > 0) {
+        for (let probe = 0; probe < baseLen; probe++) {
+          const candidateIdx = (indexExpr + probe) % baseLen;
+          const baseCand = basePool[candidateIdx];
+          const adapted = baseCand ? safeById.get(baseCand.id) : undefined;
+          if (adapted && !avoidIds.has(adapted.id)) return adapted;
+        }
       }
-      for (let probe = 0; probe < safePool.length; probe++) {
-        const candidate = safePool[(indexExpr + probe) % safePool.length];
-        if (!avoidIds.has(candidate.id)) return candidate;
+      for (let probe = 0; probe < safeLen; probe++) {
+        const candidate = safePool[(indexExpr + probe) % safeLen];
+        if (candidate && !avoidIds.has(candidate.id)) return candidate;
       }
     }
-    if (basePool.length > 0) {
-      const candidate = basePool[indexExpr % basePool.length];
-      const adapted = safeById.get(candidate.id);
+    if (baseLen > 0) {
+      const candidate = basePool[indexExpr % baseLen];
+      const adapted = candidate ? safeById.get(candidate.id) : undefined;
       if (adapted) return adapted;
     }
-    return safePool[indexExpr % safePool.length];
+    return safePool[indexExpr % Math.max(1, safeLen)];
   };
 
   const proteinSequence = buildWeeklyProteinSequence(
@@ -4067,29 +4176,107 @@ export function generateWeeklyMealPlan(
     }
   }
 
-  const days: PlannedDay[] = rawDaysSelection.map(({ dayInfo, dayIdx, slots }) => {
-    // Calibrate each day's portions directly against its actual selected recipes so switching
-    // from 2 snacks to 1 snack (or swapping dishes) redistributes calories and grams onto the
-    // remaining meals to preserve the daily energy target.
-    const dayBaseEffectiveKcal = slots.reduce((sum, s) => {
-      const carbLoss = caps.showGlycemia ? s.tpl.baseCarbs * 0.06 * 4 : 0;
-      return sum + Math.max(80, s.tpl.baseKcal - carbLoss);
-    }, 0);
-    const rawDayScale =
-      dayBaseEffectiveKcal > 0 ? energyEstimate.targetKcalMid / dayBaseEffectiveKcal : scaleFactor;
-    const dayScaleFactor = Math.min(1.65, Math.max(0.72, Math.round(rawDayScale * 40) / 40));
+  // Target daily LARN macro shares (Diabetes/Glycemia uses gentle lower-carb Mediterranean 42% CHO / 22% Prot / 36% Fat;
+  // standard LARN uses 46% CHO / 21% Prot / 33% Fat)
+  const targetDailyKcal = Math.round(energyEstimate.targetKcalMid / 5) * 5;
+  const targetCarbShare = caps.showGlycemia ? 0.42 : 0.46;
+  const targetProtShare = caps.showGlycemia ? 0.22 : 0.21;
+  const targetFatShare = caps.showGlycemia ? 0.36 : 0.33;
 
-    const dayMeals: PlannedMealInstance[] = slots.map((s) =>
+  const targetDayCarbsGrams = Math.round((targetDailyKcal * targetCarbShare) / 4);
+  const targetDayProtGrams = Math.round((targetDailyKcal * targetProtShare) / 4);
+  const targetDayFatGrams = Math.round((targetDailyKcal * targetFatShare) / 9);
+
+  let totalSlotScaleSum = 0;
+  let totalSlotScaleCount = 0;
+
+  const days: PlannedDay[] = rawDaysSelection.map(({ dayInfo, dayIdx, slots }) => {
+    // 1. Assign exact LARN calorie budget per slot so sum of slots === targetDailyKcal
+    const rawSlotTargets = slots.map((s) =>
+      getSlotTargetKcal(targetDailyKcal, prefs.snackCadence, s.slotKey),
+    );
+    const sumSlotTargets = rawSlotTargets.reduce((a, b) => a + b, 0);
+    const residualKcal = targetDailyKcal - sumSlotTargets;
+    if (residualKcal !== 0 && rawSlotTargets.length > 0) {
+      // Absorb any 5-kcal rounding residual on Lunch
+      const lunchIdx = slots.findIndex((s) => s.slotOverride === 'pranzo');
+      const adjustIdx = lunchIdx >= 0 ? lunchIdx : 0;
+      rawSlotTargets[adjustIdx] += residualKcal;
+    }
+
+    // 2. Compute unadjusted day macro shares at the slot-scaled calorie levels
+    let preCarbsKcal = 0;
+    let preProtKcal = 0;
+    let preFatKcal = 0;
+    slots.forEach((s, idx) => {
+      const sc = rawSlotTargets[idx] / Math.max(80, s.tpl.baseKcal);
+      totalSlotScaleSum += sc;
+      totalSlotScaleCount += 1;
+      preCarbsKcal += s.tpl.baseCarbs * sc * 4;
+      preProtKcal += s.tpl.baseProtein * sc * 4;
+      preFatKcal += s.tpl.baseFat * sc * 9;
+    });
+    const preTotalMacroKcal = Math.max(1, preCarbsKcal + preProtKcal + preFatKcal);
+    const preCarbShare = preCarbsKcal / preTotalMacroKcal;
+    const preProtShare = preProtKcal / preTotalMacroKcal;
+    const preFatShare = preFatKcal / preTotalMacroKcal;
+
+    // 3. Compute macro-role multipliers so swapping a high-carb/high-fat/high-protein dish
+    // or toggling 1 vs 2 snacks automatically rebalances ingredient portions to keep LARN macro shares steady
+    const macroAdj: MacroBalanceAdjustments = {
+      carbMult: Math.min(1.25, Math.max(0.76, targetCarbShare / Math.max(0.15, preCarbShare))),
+      proteinMult: Math.min(1.28, Math.max(0.78, targetProtShare / Math.max(0.1, preProtShare))),
+      fatMult: Math.min(1.25, Math.max(0.76, targetFatShare / Math.max(0.15, preFatShare))),
+    };
+
+    const dayMeals: PlannedMealInstance[] = slots.map((s, idx) =>
       instantiateMeal(
         s.tpl,
         dayIdx,
         s.slotOverride,
         s.slotLabel,
-        dayScaleFactor,
+        rawSlotTargets[idx],
+        macroAdj,
         profile,
         energyProfile,
       ),
     );
+
+    // 4. Reconcile any rounding drift across the day's meals so daily
+    // macro grams and percentages (CHO % / Prot % / Grassi %) remain rock-steady
+    const mainMealIndices = dayMeals
+      .map((m, idx) => (m.slot === 'pranzo' || m.slot === 'cena' ? idx : -1))
+      .filter((idx) => idx >= 0);
+    const allCarbEligibleIndices = dayMeals
+      .map((m, idx) => (m.slot === 'pranzo' || m.slot === 'cena' || m.slot === 'colazione' ? idx : -1))
+      .filter((idx) => idx >= 0);
+
+    if (mainMealIndices.length > 0) {
+      let carbDiff = targetDayCarbsGrams - dayMeals.reduce((s, m) => s + m.carbsGrams, 0);
+      for (const idx of [...mainMealIndices, ...allCarbEligibleIndices]) {
+        if (carbDiff === 0) break;
+        const m = dayMeals[idx];
+        const maxSafe = caps.showGlycemia ? Math.round((m.kcal * 0.45) / 4) : 220;
+        const nextVal = Math.min(maxSafe, Math.max(10, m.carbsGrams + carbDiff));
+        const applied = nextVal - m.carbsGrams;
+        m.carbsGrams = nextVal;
+        carbDiff -= applied;
+      }
+
+      const curProt = dayMeals.reduce((s, m) => s + m.proteinGrams, 0);
+      const protDiff = targetDayProtGrams - curProt;
+      if (protDiff !== 0) {
+        const m1 = dayMeals[mainMealIndices[mainMealIndices.length - 1]];
+        m1.proteinGrams = Math.max(8, m1.proteinGrams + protDiff);
+      }
+
+      const curFat = dayMeals.reduce((s, m) => s + m.fatGrams, 0);
+      const fatDiff = targetDayFatGrams - curFat;
+      if (fatDiff !== 0) {
+        const m0 = dayMeals[mainMealIndices[0]];
+        m0.fatGrams = Math.max(4, m0.fatGrams + fatDiff);
+      }
+    }
 
     const totals = dayMeals.reduce(
       (acc, m) => ({
@@ -4110,6 +4297,11 @@ export function generateWeeklyMealPlan(
       totals,
     };
   });
+
+  const actualScaleFactor =
+    totalSlotScaleCount > 0
+      ? Math.round((totalSlotScaleSum / totalSlotScaleCount) * 100) / 100
+      : scaleFactor;
 
   // Aggregate weekly shopping list by aisle
   const aisleMap = new Map<ShoppingAisle, Map<string, number>>();
@@ -4323,7 +4515,7 @@ export function generateWeeklyMealPlan(
   return {
     days,
     energyEstimate,
-    scaleFactor,
+    scaleFactor: actualScaleFactor,
     personalPrinciples,
     excludedAllergens: Array.from(effectiveAllergens),
     excludedDislikes,
