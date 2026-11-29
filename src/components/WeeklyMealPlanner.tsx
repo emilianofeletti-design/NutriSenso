@@ -33,6 +33,10 @@ import {
   getAlternativesForSlot,
   getPlanTemplateTitleById,
   getWeeklyRecipeCatalogStats,
+  loadWeeklyPlanOverridesFromStorage,
+  loadWeeklyPlanPrefsFromStorage,
+  PLAN_OVERRIDES_STORAGE_KEY,
+  PLAN_PREFS_STORAGE_KEY,
   PROTEIN_CATEGORY_LABELS,
   type PlannedMealInstance,
   type PlanMealTemplate,
@@ -51,9 +55,6 @@ import type {
   UserProfile,
   WeeklyPlanPreferences,
 } from '../types/nutrition';
-
-const PLAN_PREFS_STORAGE_KEY = 'nutrisenso_weekly_plan_prefs_v1';
-const PLAN_OVERRIDES_STORAGE_KEY = 'nutrisenso_weekly_plan_overrides_v1';
 
 interface WeeklyMealPlannerProps {
   profile: UserProfile;
@@ -80,41 +81,6 @@ const WEIGHT_GOAL_LABELS: Record<EnergyProfile['weightGoal'], string> = {
   calo_moderato: 'Calo moderato (-400 kcal)',
 };
 
-function loadSavedPrefs(): WeeklyPlanPreferences {
-  try {
-    const raw = localStorage.getItem(PLAN_PREFS_STORAGE_KEY);
-    if (!raw) return DEFAULT_WEEKLY_PLAN_PREFS;
-    const parsed = JSON.parse(raw) as Partial<WeeklyPlanPreferences>;
-    const cleanList = (val: unknown) =>
-      Array.isArray(val)
-        ? val.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
-        : [];
-    return {
-      dietaryStyle: parsed.dietaryStyle ?? DEFAULT_WEEKLY_PLAN_PREFS.dietaryStyle,
-      snackCadence: parsed.snackCadence ?? DEFAULT_WEEKLY_PLAN_PREFS.snackCadence,
-      avoidRedMeat: Boolean(parsed.avoidRedMeat),
-      seedOffset: typeof parsed.seedOffset === 'number' ? parsed.seedOffset : 0,
-      dislikedFoods: cleanList(parsed.dislikedFoods),
-      favoriteFoods: cleanList(parsed.favoriteFoods),
-      dislikedTemplateIds: cleanList(parsed.dislikedTemplateIds),
-      favoriteTemplateIds: cleanList(parsed.favoriteTemplateIds),
-    };
-  } catch {
-    return DEFAULT_WEEKLY_PLAN_PREFS;
-  }
-}
-
-function loadSavedOverrides(): Record<string, string> {
-  try {
-    const raw = localStorage.getItem(PLAN_OVERRIDES_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
-  } catch {
-    return {};
-  }
-}
-
 function getTodayMondayIndex(): number {
   const jsDay = new Date().getDay(); // 0 = Sun, 1 = Mon ...
   return jsDay === 0 ? 6 : jsDay - 1;
@@ -136,8 +102,10 @@ export const WeeklyMealPlanner: React.FC<WeeklyMealPlannerProps> = ({
   onDeleteMeal,
   onOpenProfile,
 }) => {
-  const [prefs, setPrefs] = useState<WeeklyPlanPreferences>(() => loadSavedPrefs());
-  const [overrides, setOverrides] = useState<Record<string, string>>(() => loadSavedOverrides());
+  const [prefs, setPrefs] = useState<WeeklyPlanPreferences>(() => loadWeeklyPlanPrefsFromStorage());
+  const [overrides, setOverrides] = useState<Record<string, string>>(() =>
+    loadWeeklyPlanOverridesFromStorage(),
+  );
   const [selectedDayIndex, setSelectedDayIndex] = useState<number>(() => getTodayMondayIndex());
   const [viewMode, setViewMode] = useState<PlannerViewMode>('giorno');
   const [swappingSlotKey, setSwappingSlotKey] = useState<string | null>(null);

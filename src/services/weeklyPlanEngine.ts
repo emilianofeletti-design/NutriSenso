@@ -1598,6 +1598,213 @@ export function getPlanTemplateTitleById(templateId: string): string | null {
   return all.find((t) => t.id === templateId)?.title ?? null;
 }
 
+export function getAllWeeklyPlanTemplates(): PlanMealTemplate[] {
+  return [
+    ...getAllBreakfastTemplates(),
+    ...getAllSnackTemplates(),
+    ...getAllMainMealTemplates(),
+  ];
+}
+
+export const PLAN_PREFS_STORAGE_KEY = 'nutrisenso_weekly_plan_prefs_v1';
+export const PLAN_OVERRIDES_STORAGE_KEY = 'nutrisenso_weekly_plan_overrides_v1';
+
+export function loadWeeklyPlanPrefsFromStorage(): WeeklyPlanPreferences {
+  try {
+    if (typeof localStorage === 'undefined') return DEFAULT_WEEKLY_PLAN_PREFS;
+    const raw = localStorage.getItem(PLAN_PREFS_STORAGE_KEY);
+    if (!raw) return DEFAULT_WEEKLY_PLAN_PREFS;
+    const parsed = JSON.parse(raw) as Partial<WeeklyPlanPreferences>;
+    const cleanList = (val: unknown) =>
+      Array.isArray(val)
+        ? val.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        : [];
+    return {
+      dietaryStyle: parsed.dietaryStyle ?? DEFAULT_WEEKLY_PLAN_PREFS.dietaryStyle,
+      snackCadence: parsed.snackCadence ?? DEFAULT_WEEKLY_PLAN_PREFS.snackCadence,
+      avoidRedMeat: Boolean(parsed.avoidRedMeat),
+      seedOffset: typeof parsed.seedOffset === 'number' ? parsed.seedOffset : 0,
+      dislikedFoods: cleanList(parsed.dislikedFoods),
+      favoriteFoods: cleanList(parsed.favoriteFoods),
+      dislikedTemplateIds: cleanList(parsed.dislikedTemplateIds),
+      favoriteTemplateIds: cleanList(parsed.favoriteTemplateIds),
+    };
+  } catch {
+    return DEFAULT_WEEKLY_PLAN_PREFS;
+  }
+}
+
+export function loadWeeklyPlanOverridesFromStorage(): Record<string, string> {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const raw = localStorage.getItem(PLAN_OVERRIDES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+const RECIPE_SEARCH_STOPWORDS = new Set([
+  'con', 'per', 'del', 'dei', 'della', 'delle', 'dello', 'degli', 'nel', 'nella', 'nei',
+  'sul', 'sulla', 'una', 'uno', 'gli', 'che', 'non', 'piu', 'almeno', 'qualche', 'alcune',
+  'ricetta', 'ricette', 'piatto', 'piatti', 'menu', 'idea', 'idee', 'esempio', 'esempi',
+  'abbinamento', 'abbinamenti', 'variante', 'varianti', 'alternativa', 'alternative',
+  'colazione', 'colazioni', 'spuntino', 'spuntini', 'merenda', 'merende', 'pranzo', 'cena',
+  'veloce', 'veloci', 'rapido', 'rapida', 'rapidi', 'rapide', 'facile', 'facili',
+  'mediterraneo', 'mediterranea', 'mediterranei', 'mediterranee', 'leggero', 'leggera',
+  'sano', 'sana', 'equilibrato', 'equilibrata', 'bilanciato', 'bilanciata', 'dieta',
+  'senza', 'glutine', 'lattosio', 'vegetariano', 'vegetariana', 'pescetariano', 'pescetariana',
+  'salata', 'salato', 'dolce', 'cucinare', 'cucino', 'preparare', 'preparo', 'mangiare',
+]);
+
+export function searchWeeklyRecipes(params: {
+  query?: string;
+  slot?: MealType;
+  proteinCategory?: ProteinCategory;
+  profile: UserProfile;
+  prefs?: WeeklyPlanPreferences;
+  maxPrepMinutes?: number;
+  savoryOnly?: boolean;
+  limit?: number;
+}): { totalSafeMatches: number; recipes: PlanMealTemplate[] } {
+  const {
+    query = '',
+    slot,
+    proteinCategory,
+    profile,
+    prefs = DEFAULT_WEEKLY_PLAN_PREFS,
+    maxPrepMinutes,
+    savoryOnly = false,
+    limit = 6,
+  } = params;
+
+  const effectiveAllergens = getEffectiveAllergens(profile);
+  const caps = getProfileCapabilities(profile, false);
+  const { keywords: favKeywords, matchedCategories: favCategories } =
+    resolveFoodPreferenceKeywords(prefs.favoriteFoods);
+  const favTemplateSet = new Set(prefs.favoriteTemplateIds ?? []);
+
+  let pool: PlanMealTemplate[] =
+    slot === 'colazione'
+      ? getAllBreakfastTemplates()
+      : slot === 'spuntino'
+        ? getAllSnackTemplates()
+        : slot === 'pranzo' || slot === 'cena'
+          ? getAllMainMealTemplates()
+          : getAllWeeklyPlanTemplates();
+
+  if (proteinCategory) {
+    pool = pool.filter((t) => t.proteinCategory === proteinCategory);
+  }
+
+  let safePool = pool
+    .map((tpl) =>
+      adaptTemplateForDislikes(tpl, effectiveAllergens, prefs, caps.showGlycemia, favKeywords, false),
+    )
+    .filter((tpl): tpl is PlanMealTemplate => tpl !== null);
+
+  if (caps.showGlycemia) {
+    const lowGiOnly = safePool.filter((t) => t.glycemicImpact === 'basso');
+    if (lowGiOnly.length >= 2) safePool = lowGiOnly;
+  }
+
+  if (typeof maxPrepMinutes === 'number') {
+    const fastOnly = safePool.filter((t) => t.prepMinutes <= maxPrepMinutes);
+    if (fastOnly.length > 0) safePool = fastOnly;
+  }
+
+  if (savoryOnly) {
+    const savoryPool = safePool.filter((t) => {
+      const txt = normalizeForMatch(`${t.title} ${t.ingredients.map((i) => i.name).join(' ')}`);
+      return /\b(uov|omelette|frittata|salmone|tonno|tacchino|avocado|hummus|lupini|edamame|olive|cetriol|feta|caprese|tofu|ricotta.*pepe|pomodorin)\b/.test(
+        txt,
+      );
+    });
+    if (savoryPool.length > 0) safePool = savoryPool;
+  }
+
+  const rawTokens = normalizeForMatch(query)
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 3 && !RECIPE_SEARCH_STOPWORDS.has(t));
+
+  const queryTokenVariants = rawTokens.map((tok) => expandItalianFoodVariants(tok));
+
+  const ranked = safePool
+    .map((tpl) => {
+      const titleNorm = normalizeForMatch(tpl.title);
+      const ingNorm = normalizeForMatch(tpl.ingredients.map((i) => i.name).join(' '));
+      const catNorm = tpl.proteinCategory
+        ? normalizeForMatch(`${tpl.proteinCategory} ${PROTEIN_CATEGORY_LABELS[tpl.proteinCategory]}`)
+        : '';
+      const tipNorm = normalizeForMatch(tpl.tip);
+
+      let matchedTokenGroups = 0;
+      let queryScore = 0;
+
+      for (const variants of queryTokenVariants) {
+        let hitThisGroup = false;
+        for (const v of variants) {
+          if (keywordMatchesHaystack(titleNorm, v)) {
+            queryScore += 10;
+            hitThisGroup = true;
+            break;
+          }
+          if (keywordMatchesHaystack(ingNorm, v)) {
+            queryScore += 6;
+            hitThisGroup = true;
+            break;
+          }
+          if (catNorm && keywordMatchesHaystack(catNorm, v)) {
+            queryScore += 3;
+            hitThisGroup = true;
+            break;
+          }
+          if (keywordMatchesHaystack(tipNorm, v)) {
+            queryScore += 1;
+            hitThisGroup = true;
+            break;
+          }
+        }
+        if (hitThisGroup) matchedTokenGroups += 1;
+      }
+
+      const favScore = computeTemplateFavoriteScore(tpl, favKeywords, favCategories, favTemplateSet);
+      return {
+        tpl,
+        matchedTokenGroups,
+        queryScore,
+        favScore,
+        mixTie: stableHash(`${tpl.id}_${prefs.seedOffset}`) % 997,
+      };
+    })
+    .filter((entry) => {
+      if (queryTokenVariants.length === 0) return true;
+      return entry.matchedTokenGroups > 0;
+    })
+    .sort((a, b) => {
+      if (b.matchedTokenGroups !== a.matchedTokenGroups) {
+        return b.matchedTokenGroups - a.matchedTokenGroups;
+      }
+      if (b.queryScore !== a.queryScore) return b.queryScore - a.queryScore;
+      if (b.favScore !== a.favScore) return b.favScore - a.favScore;
+      return a.mixTie - b.mixTie;
+    });
+
+  // When all-token exact intersection exists among multi-keyword queries, prefer strict intersection
+  const fullHits =
+    queryTokenVariants.length > 1
+      ? ranked.filter((r) => r.matchedTokenGroups === queryTokenVariants.length)
+      : ranked;
+  const finalPool = fullHits.length > 0 ? fullHits : ranked;
+
+  return {
+    totalSafeMatches: finalPool.length,
+    recipes: finalPool.slice(0, limit).map((r) => r.tpl),
+  };
+}
+
 interface NutritionalSubstituteOption {
   id: string;
   label: string;
@@ -2942,9 +3149,26 @@ function applyCompatibleOptionSwapToTemplate(
 }
 
 function roundGrams(grams: number): number {
-  if (grams <= 15) return Math.max(5, Math.round(grams));
-  if (grams <= 60) return Math.round(grams / 5) * 5;
+  if (grams <= 25) return Math.max(5, Math.round(grams));
+  if (grams <= 95) return Math.round(grams / 5) * 5;
   return Math.round(grams / 10) * 10;
+}
+
+function isCaloricIngredientForScaling(ing: PlanIngredient): boolean {
+  if (ing.scalable) return true;
+  if (ing.baseGrams <= 3) return false; // spices / cinnamon / herbs
+  if (ing.aisle === 'Legumi e cereali integrali' || ing.aisle === 'Pesce, carne e uova') {
+    return true;
+  }
+  if (ing.aisle === 'Latticini e dispensa') {
+    return true;
+  }
+  const norm = normalizeForMatch(ing.name);
+  // Starchy or energy-dense produce (potatoes, avocado, chestnuts, figs, banana, fresh fruit in snacks)
+  if (/\b(patat|avocado|castagn|fich|banan|uva|cachi|melogran|mela|pera|aranci|kiwi|fragol|mirtill|lampon|pesc|albicocc|ciliegi|prun)\b/.test(norm)) {
+    return true;
+  }
+  return false;
 }
 
 function buildClinicalNote(
@@ -2971,25 +3195,38 @@ function instantiateMeal(
   dayIndex: number,
   slotOverride: MealType,
   slotLabel: string,
-  scaleFactor: number,
+  mealScaleFactor: number,
   profile: UserProfile,
   energyProfile: EnergyProfile,
 ): PlannedMealInstance {
   const caps = getProfileCapabilities(profile, energyProfile.enabled);
-  // When Diabetes/Glycemia goal is active, gently moderate starchy cereal portions (~0.88x)
+  // When Diabetes/Glycemia goal is active, gently moderate starchy cereal portions (~0.92x)
   // while keeping vegetables and proteins intact for a steadier post-prandial glycemic curve.
-  const carbMod = caps.showGlycemia && slotOverride !== 'spuntino' ? 0.88 : 1;
+  const carbMod = caps.showGlycemia && slotOverride !== 'spuntino' ? 0.92 : 1;
 
   const ingredients = tpl.ingredients.map((ing) => {
     const isStarch =
       ing.aisle === 'Legumi e cereali integrali' &&
-      !normalizeForMatch(ing.name).match(/ceci|lenticchie|fagioli|piselli/);
-    const effectiveScale = ing.scalable
-      ? scaleFactor * (isStarch ? carbMod : 1)
-      : 1;
+      !normalizeForMatch(ing.name).match(/ceci|lenticchie|fagioli|piselli|fave|lupini|edamame|tofu|soia/);
+    const canScale = isCaloricIngredientForScaling(ing);
+    const isVegSide = ing.aisle === 'Ortofrutta fresca' && !canScale;
+
+    // Primary scalable ingredients (grains, proteins, dairy, nuts, fruit) absorb the calorie target directly;
+    // non-starchy vegetables scale gently when portions increase so the plate stays generous.
+    const rawIngScale = canScale
+      ? ing.scalable
+        ? mealScaleFactor * (isStarch ? carbMod : 1)
+        : 1 + (mealScaleFactor - 1) * 0.85
+      : isVegSide && mealScaleFactor > 1.05
+        ? 1 + (mealScaleFactor - 1) * 0.35
+        : 1;
+
     return {
       name: ing.name,
-      grams: ing.scalable ? roundGrams(ing.baseGrams * effectiveScale) : ing.baseGrams,
+      grams:
+        Math.abs(rawIngScale - 1) >= 0.03
+          ? roundGrams(ing.baseGrams * rawIngScale)
+          : ing.baseGrams,
       aisle: ing.aisle,
     };
   });
@@ -2998,12 +3235,8 @@ function instantiateMeal(
     .map((ing) => `${ing.name} ${ing.grams}g`)
     .join(' · ');
 
-  // Scale energy/macros responsively for higher-energy profiles while keeping a gentle floor below 1.0
-  const macroFactor =
-    scaleFactor > 1
-      ? 0.2 + 0.8 * scaleFactor
-      : 0.55 + 0.45 * scaleFactor;
-  const carbsGrams = Math.round(tpl.baseCarbs * macroFactor * (caps.showGlycemia ? 0.9 : 1));
+  const macroFactor = mealScaleFactor;
+  const carbsGrams = Math.round(tpl.baseCarbs * macroFactor * (caps.showGlycemia ? 0.94 : 1));
   const proteinGrams = Math.round(tpl.baseProtein * macroFactor);
   const fatGrams = Math.round(tpl.baseFat * macroFactor);
   const adjustedKcal = Math.round(
@@ -3023,7 +3256,7 @@ function instantiateMeal(
     kcal: Math.max(80, adjustedKcal),
     carbsGrams,
     fiberGrams: Math.round(tpl.baseFiber * macroFactor * 10) / 10,
-    sugarsGrams: Math.round(tpl.baseSugars * macroFactor * (caps.showGlycemia ? 0.92 : 1)),
+    sugarsGrams: Math.round(tpl.baseSugars * macroFactor * (caps.showGlycemia ? 0.94 : 1)),
     proteinGrams,
     fatGrams,
     glycemicImpact: tpl.glycemicImpact,
@@ -3123,10 +3356,20 @@ function buildWeeklyProteinSequence(
   let assignedEggMeals = 0;
   let assignedRedMeatMeals = 0;
 
+  const absSeed = Math.abs(prefs.seedOffset);
+  const useAlternateVegThisWeek =
+    prefs.dietaryStyle === 'mediterraneo' &&
+    !hasCholesterol &&
+    !hasHypertension &&
+    !prefs.avoidRedMeat &&
+    allowVegSoy &&
+    absSeed % 2 === 1;
+
   const resolveCategory = (cat: ProteinCategory, idx: number): ProteinCategory => {
     if (cat === 'legumi' && allowLegumes) return 'legumi';
     if (cat === 'pesce' && allowFish) return 'pesce';
     if (cat === 'carne_bianca' && allowWhiteMeat) return 'carne_bianca';
+    if (cat === 'carne_rossa' && useAlternateVegThisWeek) return 'vegetale';
     if (cat === 'carne_rossa' && allowRedMeat && assignedRedMeatMeals < maxRedMeatMeals) {
       assignedRedMeatMeals += 1;
       return 'carne_rossa';
@@ -3298,14 +3541,19 @@ export function generateWeeklyMealPlan(
     return allowed;
   };
 
+  const tieBreakById = (a: PlanMealTemplate, b: PlanMealTemplate) =>
+    (stableHash(`${a.id}_mix`) % 10007) - (stableHash(`${b.id}_mix`) % 10007) ||
+    a.id.localeCompare(b.id);
+
   const sortBreakfasts = (list: PlanMealTemplate[]) =>
     [...list].sort((a, b) => {
       const favDiff = scoreFav(b) - scoreFav(a);
       if (favDiff !== 0) return favDiff;
       if (caps.showGlycemia) {
-        return a.baseSugars + a.baseCarbs * 0.3 - (b.baseSugars + b.baseCarbs * 0.3);
+        const giDiff = a.baseSugars + a.baseCarbs * 0.3 - (b.baseSugars + b.baseCarbs * 0.3);
+        if (Math.abs(giDiff) >= 0.05) return giDiff;
       }
-      return 0;
+      return tieBreakById(a, b);
     });
 
   const sortSnacks = (list: PlanMealTemplate[]) =>
@@ -3313,9 +3561,10 @@ export function generateWeeklyMealPlan(
       const favDiff = scoreFav(b) - scoreFav(a);
       if (favDiff !== 0) return favDiff;
       if (caps.showGlycemia) {
-        return a.baseSugars - b.baseSugars;
+        const giDiff = a.baseSugars - b.baseSugars;
+        if (Math.abs(giDiff) >= 0.05) return giDiff;
       }
-      return 0;
+      return tieBreakById(a, b);
     });
 
   // Prioritize user favorites, then DASH potassium-rich veggies when Hypertension is active
@@ -3333,7 +3582,9 @@ export function generateWeeklyMealPlan(
     [...list].sort((a, b) => {
       const favDiff = scoreFav(b) - scoreFav(a);
       if (favDiff !== 0) return favDiff;
-      return potassiumScore(b) - potassiumScore(a);
+      const kDiff = potassiumScore(b) - potassiumScore(a);
+      if (kDiff !== 0) return kDiff;
+      return tieBreakById(a, b);
     });
 
   const allBreakfastsPool = getAllBreakfastTemplates();
@@ -3538,6 +3789,20 @@ export function generateWeeklyMealPlan(
     rebalancedCategoryBySlotKey.set(item.slotKey, pickedCat);
   }
 
+  const unlockedCategorySpan: Record<ProteinCategory, number> = {
+    legumi: 0,
+    pesce: 0,
+    carne_bianca: 0,
+    uova: 0,
+    latticini: 0,
+    carne_rossa: 0,
+    vegetale: 0,
+  };
+  for (const item of unlockedMainKeys) {
+    const assignedCat = rebalancedCategoryBySlotKey.get(item.slotKey) ?? proteinSequence[item.baseIdx];
+    unlockedCategorySpan[assignedCat] += 1;
+  }
+
   const categoryUseCount: Record<string, number> = {};
   const actualProteinCounts: Record<ProteinCategory, number> = {
     legumi: 0,
@@ -3549,14 +3814,14 @@ export function generateWeeklyMealPlan(
     vegetale: 0,
   };
 
-  const pickMainForCategory = (cat: ProteinCategory, slotIndex: number): PlanMealTemplate => {
+  const pickMainForCategory = (cat: ProteinCategory): PlanMealTemplate => {
     const matchingSafe = safeMains.filter((m) => m.proteinCategory === cat);
     const safePool = matchingSafe.length > 0 ? matchingSafe : safeMains;
     const matchingBase = baseMains.filter((m) => m.proteinCategory === cat);
     const usedIdx = categoryUseCount[cat] || 0;
     categoryUseCount[cat] = usedIdx + 1;
 
-    // Prioritize favorites not yet used in this week
+    // Prioritize favorites not yet used in this week on baseline rotation
     const unusedFavPool = safePool.filter((m) => scoreFav(m) > 0 && !usedMainTemplateIds.has(m.id));
     if (unusedFavPool.length > 0 && prefs.seedOffset === 0) {
       const picked = unusedFavPool[0];
@@ -3564,7 +3829,20 @@ export function generateWeeklyMealPlan(
       return picked;
     }
 
-    const indexExpr = usedIdx + prefs.seedOffset * 3 + Math.floor(slotIndex / 2);
+    // Disjoint full-cycle paging across rotations so 100% of safe recipes are reached with zero gcd skips
+    const categoryStride = Math.max(1, unlockedCategorySpan[cat]);
+    const isEveryOtherMedRedSwap =
+      prefs.dietaryStyle === 'mediterraneo' &&
+      !caps.hasCholesterol &&
+      !caps.showBloodPressure &&
+      !prefs.avoidRedMeat &&
+      !effectiveAllergens.has('soia') &&
+      !excludedCategories.has('vegetale') &&
+      (cat === 'carne_rossa' || cat === 'vegetale');
+    const rotationPage = isEveryOtherMedRedSwap
+      ? Math.floor(Math.abs(prefs.seedOffset) / 2)
+      : Math.abs(prefs.seedOffset);
+    const indexExpr = rotationPage * categoryStride + usedIdx;
     // Try avoiding repeating any locked or previously chosen recipe across all 14 main slots
     if (matchingBase.length > 0) {
       for (let probe = 0; probe < matchingBase.length; probe++) {
@@ -3595,6 +3873,7 @@ export function generateWeeklyMealPlan(
   const usedWeekBreakfastIds = new Set<string>(
     Array.from(usedLightIdsPerDay.flatMap((s) => Array.from(s))),
   );
+  const absSeed = Math.abs(prefs.seedOffset);
 
   const rawDaysSelection = DAYS_IT.map((dayInfo, dayIdx) => {
     const slots: Array<{
@@ -3613,7 +3892,7 @@ export function generateWeeklyMealPlan(
         baseBreakfasts,
         safeBreakfasts,
         safeBreakfastById,
-        dayIdx + prefs.seedOffset,
+        absSeed * 7 + dayIdx,
         usedWeekBreakfastIds,
       );
     usedWeekBreakfastIds.add(bkTpl.id);
@@ -3636,7 +3915,7 @@ export function generateWeeklyMealPlan(
           baseSnacks,
           safeSnacks,
           safeSnackById,
-          dayIdx * 2 + prefs.seedOffset,
+          absSeed * 14 + dayIdx * 2,
           usedLightIdsPerDay[dayIdx],
         );
       usedLightIdsPerDay[dayIdx].add(sn1Tpl.id);
@@ -3653,7 +3932,7 @@ export function generateWeeklyMealPlan(
     const lunchSlotKey = `${dayIdx}-pranzo`;
     const lockedLunch = lockedMainBySlotKey.get(lunchSlotKey);
     const lunchCat = rebalancedCategoryBySlotKey.get(lunchSlotKey) ?? proteinSequence[dayIdx * 2];
-    const lunchTpl = lockedLunch || pickMainForCategory(lunchCat, dayIdx * 2);
+    const lunchTpl = lockedLunch || pickMainForCategory(lunchCat);
     if (lunchTpl.proteinCategory) {
       actualProteinCounts[lunchTpl.proteinCategory] += 1;
     }
@@ -3673,7 +3952,7 @@ export function generateWeeklyMealPlan(
         baseSnacks,
         safeSnacks,
         safeSnackById,
-        dayIdx * 2 + 1 + prefs.seedOffset,
+        absSeed * 14 + dayIdx * 2 + 1,
         usedLightIdsPerDay[dayIdx],
       );
     usedLightIdsPerDay[dayIdx].add(sn2Tpl.id);
@@ -3690,7 +3969,7 @@ export function generateWeeklyMealPlan(
     const lockedDinner = lockedMainBySlotKey.get(dinnerSlotKey);
     const dinnerCat =
       rebalancedCategoryBySlotKey.get(dinnerSlotKey) ?? proteinSequence[dayIdx * 2 + 1];
-    const dinnerTpl = lockedDinner || pickMainForCategory(dinnerCat, dayIdx * 2 + 1);
+    const dinnerTpl = lockedDinner || pickMainForCategory(dinnerCat);
     if (dinnerTpl.proteinCategory) {
       actualProteinCounts[dinnerTpl.proteinCategory] += 1;
     }
@@ -3789,13 +4068,24 @@ export function generateWeeklyMealPlan(
   }
 
   const days: PlannedDay[] = rawDaysSelection.map(({ dayInfo, dayIdx, slots }) => {
+    // Calibrate each day's portions directly against its actual selected recipes so switching
+    // from 2 snacks to 1 snack (or swapping dishes) redistributes calories and grams onto the
+    // remaining meals to preserve the daily energy target.
+    const dayBaseEffectiveKcal = slots.reduce((sum, s) => {
+      const carbLoss = caps.showGlycemia ? s.tpl.baseCarbs * 0.06 * 4 : 0;
+      return sum + Math.max(80, s.tpl.baseKcal - carbLoss);
+    }, 0);
+    const rawDayScale =
+      dayBaseEffectiveKcal > 0 ? energyEstimate.targetKcalMid / dayBaseEffectiveKcal : scaleFactor;
+    const dayScaleFactor = Math.min(1.65, Math.max(0.72, Math.round(rawDayScale * 40) / 40));
+
     const dayMeals: PlannedMealInstance[] = slots.map((s) =>
       instantiateMeal(
         s.tpl,
         dayIdx,
         s.slotOverride,
         s.slotLabel,
-        scaleFactor,
+        dayScaleFactor,
         profile,
         energyProfile,
       ),

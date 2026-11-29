@@ -5,8 +5,19 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
-  const basePath = process.env.VITE_BASE_PATH || '/';
+export default defineConfig(({command}) => {
+  const rawRepoFromAction = process.env.GITHUB_REPOSITORY?.split('/')[1]?.trim();
+  const rawRepoFromBase = process.env.VITE_BASE_PATH?.replace(/^\/+|\/+$/g, '').trim();
+  const repoName =
+    process.env.VITE_REPO_NAME?.trim() ||
+    rawRepoFromAction ||
+    (rawRepoFromBase && rawRepoFromBase !== '.' ? rawRepoFromBase : '') ||
+    'nutrisenso-pwa';
+
+  // Use relative base './' in production builds so assets, manifest, and service worker
+  // work in any GitHub Pages repository subfolder without colliding with root or sibling apps.
+  const basePath = process.env.VITE_BASE_PATH || (command === 'build' ? './' : '/');
+
   return {
     base: basePath,
     plugins: [
@@ -16,7 +27,7 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
-          id: basePath,
+          id: `/${repoName}/?pwa=${repoName}`,
           name: 'NutriSenso — Alimentazione Consapevole',
           short_name: 'NutriSenso',
           description: 'PWA italiana 100% deterministica e offline per alimentazione consapevole (CREA/LARN), diario pasti, fabbisogno kcal, scanner Open Food Facts, glicemia CGM, pressione arteriosa e riepilogo medico PDF.',
@@ -25,23 +36,23 @@ export default defineConfig(() => {
           display: 'standalone',
           orientation: 'portrait-primary',
           lang: 'it-IT',
-          start_url: basePath,
-          scope: basePath,
+          start_url: './',
+          scope: './',
           icons: [
             {
-              src: `${basePath}pwa-192x192.png`,
+              src: './pwa-192x192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: `${basePath}pwa-512x512.png`,
+              src: './pwa-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: `${basePath}pwa-maskable-512x512.png`,
+              src: './pwa-maskable-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -49,6 +60,9 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          cacheId: `${repoName}-v1`,
+          navigateFallback: null,
+          cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
           runtimeCaching: [
@@ -56,7 +70,7 @@ export default defineConfig(() => {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
               options: {
-                cacheName: 'google-fonts-cache',
+                cacheName: `${repoName}-google-fonts-cache`,
                 expiration: {
                   maxEntries: 10,
                   maxAgeSeconds: 60 * 60 * 24 * 365,
@@ -70,7 +84,7 @@ export default defineConfig(() => {
               urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
               handler: 'CacheFirst',
               options: {
-                cacheName: 'gstatic-fonts-cache',
+                cacheName: `${repoName}-gstatic-fonts-cache`,
                 expiration: {
                   maxEntries: 10,
                   maxAgeSeconds: 60 * 60 * 24 * 365,
@@ -84,7 +98,7 @@ export default defineConfig(() => {
               urlPattern: /^https:\/\/it\.openfoodfacts\.org\/api\/.*/i,
               handler: 'StaleWhileRevalidate',
               options: {
-                cacheName: 'openfoodfacts-it-cache',
+                cacheName: `${repoName}-openfoodfacts-it-cache`,
                 expiration: {
                   maxEntries: 120,
                   maxAgeSeconds: 60 * 60 * 24 * 30,
@@ -98,7 +112,7 @@ export default defineConfig(() => {
               urlPattern: /\/api\/openfoodfacts\/.*/i,
               handler: 'StaleWhileRevalidate',
               options: {
-                cacheName: 'openfoodfacts-proxy-cache',
+                cacheName: `${repoName}-openfoodfacts-proxy-cache`,
                 expiration: {
                   maxEntries: 120,
                   maxAgeSeconds: 60 * 60 * 24 * 30,

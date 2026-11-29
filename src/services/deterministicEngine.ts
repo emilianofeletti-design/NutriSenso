@@ -22,11 +22,22 @@ import { getProfileCapabilities } from './profileCapabilities';
 import { round1, stripDiacriticsLower as normalizeText, toLocalDateKey } from './nutriUtils';
 import { matchExtendedNutritionTopic } from './nutritionKnowledgeBase';
 import { resolveContextualFollowUp } from './chatContextResolver';
-import { DEFAULT_WEEKLY_PLAN_PREFS, generateWeeklyMealPlan } from './weeklyPlanEngine';
+import {
+  DEFAULT_WEEKLY_PLAN_PREFS,
+  generateWeeklyMealPlan,
+  getWeeklyRecipeCatalogStats,
+  loadWeeklyPlanOverridesFromStorage,
+  loadWeeklyPlanPrefsFromStorage,
+  PROTEIN_CATEGORY_LABELS,
+  searchWeeklyRecipes,
+  type PlanMealTemplate,
+  type ProteinCategory,
+} from './weeklyPlanEngine';
 import type {
   BloodPressureReading,
   ChatMessage,
   CreaFoodItem,
+  DietaryStyle,
   EnergyProfile,
   GlucoseReading,
   GlycemicImpact,
@@ -36,6 +47,7 @@ import type {
   OpenFoodFactsProduct,
   QualityTier,
   UserProfile,
+  WeeklyPlanPreferences,
 } from '../types/nutrition';
 
 export interface SelectedMealFood {
@@ -1344,6 +1356,302 @@ function extractGlucoseNumber(q: string): number | null {
   return val >= 30 && val <= 600 ? val : null;
 }
 
+function isRecipeCatalogCountQuery(q: string): boolean {
+  return /\b(quant[ei]\s+(ricett[ae]|piatt[io]|colazion[ie]|spuntin[io]|abbinament[io]|variant[ie])|catalogo\s+(delle\s+)?ricett[ae])\b/.test(
+    q,
+  );
+}
+
+function isLiveWeeklyPlanQuery(q: string): boolean {
+  if (
+    q.includes('piano alimentare') ||
+    q.includes('piano settimanale') ||
+    q.includes('menu settimanale') ||
+    q.includes('dieta settimanale') ||
+    q.includes('schema settimanale') ||
+    q.includes('menu di oggi') ||
+    q.includes('piano di oggi') ||
+    q.includes('cosa ho a pranzo') ||
+    q.includes('cosa ho a cena') ||
+    q.includes('cosa ho a colazione') ||
+    q.includes('cosa ce a pranzo') ||
+    q.includes('cosa ce a cena') ||
+    q.includes('scambi nel menu') ||
+    q.includes('modifiche al menu')
+  ) {
+    return true;
+  }
+  return (
+    q.includes('larn') &&
+    (q.includes('piano') || q.includes('settiman') || q.includes('menu') || q.includes('dieta'))
+  );
+}
+
+function isRecipeSearchQuery(q: string): boolean {
+  const hasExplicitClinicalExclusion =
+    q.includes('glicemi') ||
+    q.includes('diabet') ||
+    q.includes('pression') ||
+    q.includes('ipertension') ||
+    q.includes('colesterol') ||
+    q.includes('gotta') ||
+    q.includes('acido urico') ||
+    q.includes('uricemi') ||
+    q.includes('reflusso') ||
+    q.includes('gastrit') ||
+    q.includes('calcoli') ||
+    q.includes('tiroid') ||
+    q.includes('coumadin') ||
+    q.includes('warfarin') ||
+    q.includes('statin') ||
+    q.includes('vapore') ||
+    q.includes('bollit') ||
+    q.includes('cottur') ||
+    q.includes('obiettiv') ||
+    q.includes('valori nutrizional') ||
+    q.includes('calorie') ||
+    q.includes('kcal');
+  if (hasExplicitClinicalExclusion) return false;
+
+  if (
+    /\b(ricett[ae]|piatt[io]\s+(con|di|a\s+base\s+di|per|mediterran)|cosa\s+(cucino|cucinare|preparo|preparare)|idee\s+(per|con)|abbinament[io]\s+(con|per|di)|variant[ie]\s+(per|di|con))\b/.test(
+      q,
+    )
+  ) {
+    return true;
+  }
+
+  return (
+    /\b(colazion[ei]|spuntin[io]|merend[ae]|pranzo|cena)\b/.test(q) &&
+    /\b(con|veloce|veloci|rapid[aeio]|senza\s+(glutine|lattosio)|mediterrane[aoei]|alternativ[ae]|propost[ae])\b/.test(
+      q,
+    ) &&
+    !q.includes('dopo') &&
+    !q.includes('prima') &&
+    !q.includes('saltare')
+  );
+}
+
+function formatRecipeBullet(
+  tpl: PlanMealTemplate,
+  energyProfile?: EnergyProfile,
+): string {
+  const est = energyProfile?.enabled
+    ? calculateEnergyEstimate(energyProfile)
+    : calculateEnergyEstimate({ ...DEFAULT_ENERGY_PROFILE, weightGoal: 'mantenimento' });
+  const scaleFactor = Math.min(1.55, Math.max(0.78, Math.round((est.targetKcalMid / 1680) * 20) / 20));
+  const macroFactor = scaleFactor > 1 ? 0.2 + 0.8 * scaleFactor : 0.55 + 0.45 * scaleFactor;
+  const kcal = Math.max(80, Math.round((tpl.baseKcal * macroFactor) / 5) * 5);
+  const slotTag =
+    tpl.slot === 'colazione'
+      ? 'Colazione'
+      : tpl.slot === 'spuntino'
+        ? 'Spuntino'
+        : tpl.proteinCategory
+          ? PROTEIN_CATEGORY_LABELS[tpl.proteinCategory]
+          : 'Piatto principale';
+  const mainIngredients = tpl.ingredients
+    .slice(0, 4)
+    .map((i) => `${i.name} (${i.baseGrams}g)`)
+    .join(', ');
+  return `• ${tpl.title} [${slotTag} · ${tpl.prepMinutes} min · ~${kcal} kcal, ${Math.round(tpl.baseProtein * macroFactor)}g prot., ${Math.round(tpl.baseFiber * macroFactor * 10) / 10}g fibre]\n  Ingredienti base: ${mainIngredients}`;
+}
+
+function buildLiveWeeklyPlanReply(params: {
+  q: string;
+  profile: UserProfile;
+  energyProfile?: EnergyProfile;
+  savedPrefs: WeeklyPlanPreferences;
+  savedOverrides: Record<string, string>;
+}): { reply: string; allergenAlert: string } {
+  const { q, profile, energyProfile, savedPrefs, savedOverrides } = params;
+  const effectiveEnergy = energyProfile ?? DEFAULT_ENERGY_PROFILE;
+  const livePlan = generateWeeklyMealPlan(
+    profile,
+    effectiveEnergy,
+    savedPrefs,
+    savedOverrides,
+  );
+  const stats = getWeeklyRecipeCatalogStats();
+  const jsDay = new Date().getDay();
+  const todayIdx = jsDay === 0 ? 6 : jsDay - 1;
+  const todayPlan = livePlan.days[todayIdx] ?? livePlan.days[0];
+  const rotationText = livePlan.rotationSummary
+    .filter((r) => r.id !== 'verdure')
+    .map((r) => `${r.label}: ${r.actualCount}x`)
+    .join(' · ');
+
+  const styleLabel =
+    savedPrefs.dietaryStyle === 'vegetariano'
+      ? 'Vegetariano'
+      : savedPrefs.dietaryStyle === 'pescetariano'
+        ? 'Pescetariano'
+        : 'Mediterraneo';
+
+  const asksSpecificTodayOnly =
+    q.includes('menu di oggi') ||
+    q.includes('piano di oggi') ||
+    q.includes('pranzo') ||
+    q.includes('cena') ||
+    q.includes('colazione');
+
+  const lines: string[] = [
+    asksSpecificTodayOnly
+      ? `Ecco il menu sincronizzato di oggi (${todayPlan.dayName}) dal tuo Piano settimanale LARN (${styleLabel}):`
+      : `Il tuo Piano settimanale LARN & CREA (${styleLabel}, ${stats.total} ricette mediterranee) è sincronizzato con profilo, scambi e preferenze:`,
+  ];
+
+  for (const meal of todayPlan.meals) {
+    lines.push(
+      `• ${meal.slotLabel}: ${meal.title} (~${meal.kcal} kcal · ${meal.proteinGrams}g prot. · ${meal.fiberGrams}g fibre · ${meal.prepMinutes} min)`,
+    );
+  }
+
+  lines.push(
+    `\n• Bilancio medio settimanale: ~${livePlan.avgDailyKcal} kcal/giorno · Carboidrati ${livePlan.avgDailyCarbs}g · Proteine ${livePlan.avgDailyProtein}g · Fibre ${livePlan.avgDailyFiber}g.`,
+  );
+  lines.push(`• Rotazione proteica 7 giorni (14 pasti principali): ${rotationText}.`);
+  if (livePlan.rebalanceNotice) {
+    lines.push(`• ${livePlan.rebalanceNotice}`);
+  }
+  lines.push(
+    'Apri "Diario" → "Piano settimanale LARN" per scambiare Pranzo ↔ Cena o Colazione ↔ Spuntino, cercare tra tutte le ' +
+      `${stats.total} ricette o esportare la lista della spesa.`,
+  );
+
+  return { reply: lines.join('\n'), allergenAlert: '' };
+}
+
+function buildRecipeCatalogAndSearchReply(params: {
+  q: string;
+  profile: UserProfile;
+  energyProfile?: EnergyProfile;
+  savedPrefs: WeeklyPlanPreferences;
+}): { reply: string; allergenAlert: string } {
+  const { q, profile, energyProfile, savedPrefs } = params;
+  const stats = getWeeklyRecipeCatalogStats();
+
+  const extraAllergens = new Set(profile.allergens);
+  if (q.includes('senza glutine')) extraAllergens.add('glutine');
+  if (q.includes('senza lattosio')) extraAllergens.add('lattosio');
+
+  let dietaryStyleOverride: DietaryStyle = savedPrefs.dietaryStyle;
+  if (q.includes('vegetarian')) dietaryStyleOverride = 'vegetariano';
+  else if (q.includes('pescetarian')) dietaryStyleOverride = 'pescetariano';
+
+  const scopedProfile: UserProfile = {
+    ...profile,
+    allergens: Array.from(extraAllergens),
+  };
+  const scopedPrefs: WeeklyPlanPreferences = {
+    ...savedPrefs,
+    dietaryStyle: dietaryStyleOverride,
+  };
+
+  let slotFilter: MealType | undefined;
+  if (/\bcolazion[ei]?\b/.test(q)) slotFilter = 'colazione';
+  else if (/\b(spuntin[io]?|merend[ae]?)\b/.test(q)) slotFilter = 'spuntino';
+  else if (/\b(pranzo|cena|primi|secondi)\b/.test(q)) slotFilter = 'pranzo';
+
+  let categoryFilter: ProteinCategory | undefined;
+  if (/\b(pesce|azzurro|mare|pesc[ei])\b/.test(q) && !/\bcon\s+(salmone|tonno|alici|merluzzo|orata|branzino|sgombro|sardine)\b/.test(q)) {
+    categoryFilter = 'pesce';
+  } else if (/\blegumi\b/.test(q)) {
+    categoryFilter = 'legumi';
+  } else if (/\b(carne bianca|pollame)\b/.test(q)) {
+    categoryFilter = 'carne_bianca';
+  } else if (/\buova\b/.test(q) && !/\bsenza uova\b/.test(q)) {
+    categoryFilter = 'uova';
+  } else if (/\b(latticini|formaggi freschi)\b/.test(q)) {
+    categoryFilter = 'latticini';
+  } else if (/\b(vegetale|vegetali|proteine vegetali)\b/.test(q)) {
+    categoryFilter = 'vegetale';
+  }
+
+  const maxPrepMinutes = /\b(veloc[ei]|rapid[aeio]|10\s*min|15\s*min|subito|poco tempo)\b/.test(q)
+    ? 15
+    : undefined;
+  const savoryOnly = /\bsalat[aeo]?\b/.test(q);
+
+  if (isRecipeCatalogCountQuery(q)) {
+    const sample = searchWeeklyRecipes({
+      slot: slotFilter,
+      proteinCategory: categoryFilter,
+      profile: scopedProfile,
+      prefs: scopedPrefs,
+      maxPrepMinutes,
+      savoryOnly,
+      limit: 5,
+    });
+    const lines = [
+      `Nel catalogo mediterraneo di NutriSenso trovi in totale ${stats.total} ricette complete e bilanciate (CREA 2018 / LARN):`,
+      `• ${stats.breakfasts} colazioni (dolci e salate)`,
+      `• ${stats.snacks} spuntini e merende`,
+      `• ${stats.mains} piatti principali (legumi, pesce, carni bianche, uova, latticini, carne rossa magra e vegetali)`,
+      `\nPer il tuo profilo attivo sono subito disponibili ${sample.totalSafeMatches} varianti sicure (senza i tuoi allergeni o cibi sgraditi). Esempi:`,
+      ...sample.recipes.slice(0, 4).map((r) => formatRecipeBullet(r, energyProfile)),
+      '\nScrivimi un ingrediente (es. "ricette con alici", "piatti con fregola", "colazione con kefir") per trovarle al volo!',
+    ];
+    return { reply: lines.join('\n'), allergenAlert: '' };
+  }
+
+  const searchRes = searchWeeklyRecipes({
+    query: q,
+    slot: slotFilter,
+    proteinCategory: categoryFilter,
+    profile: scopedProfile,
+    prefs: scopedPrefs,
+    maxPrepMinutes,
+    savoryOnly,
+    limit: 5,
+  });
+
+  if (searchRes.recipes.length > 0) {
+    const lines = [
+      `Ho trovato ${searchRes.totalSafeMatches} ${
+        searchRes.totalSafeMatches === 1 ? 'ricetta compatibile' : 'ricette compatibili'
+      } nel catalogo mediterraneo (${stats.total} piatti totali), già filtrate sui tuoi allergeni e preferenze:`,
+      ...searchRes.recipes.map((r) => formatRecipeBullet(r, energyProfile)),
+      '\nPuoi anche selezionare qualsiasi variante da "Diario" → "Piano settimanale LARN" → "Cambia piatto".',
+    ];
+    return { reply: lines.join('\n'), allergenAlert: '' };
+  }
+
+  const broaderRes = slotFilter
+    ? searchWeeklyRecipes({
+        query: q,
+        profile: scopedProfile,
+        prefs: scopedPrefs,
+        limit: 4,
+      })
+    : { totalSafeMatches: 0, recipes: [] };
+
+  if (broaderRes.recipes.length > 0) {
+    return {
+      reply: [
+        `Non ho trovato ricette esatte solo in quello slot, ma nel catalogo mediterraneo completo (${stats.total} piatti) ci sono ${broaderRes.totalSafeMatches} proposte compatibili:`,
+        ...broaderRes.recipes.map((r) => formatRecipeBullet(r, energyProfile)),
+      ].join('\n'),
+      allergenAlert: '',
+    };
+  }
+
+  const safeFallback = searchWeeklyRecipes({
+    slot: slotFilter,
+    profile: scopedProfile,
+    prefs: scopedPrefs,
+    limit: 3,
+  });
+  return {
+    reply: [
+      'Non ho trovato una ricetta specifica con quel termine esatto compatibile con i tuoi filtri attivi (allergeni o alimenti sgraditi).',
+      'Ecco comunque 3 alternative mediterranee sicure pronte dal catalogo:',
+      ...safeFallback.recipes.map((r) => formatRecipeBullet(r, energyProfile)),
+    ].join('\n'),
+    allergenAlert: '',
+  };
+}
+
 /**
  * 100% Deterministic, Offline-Capable Mindful Nutrition Guidance Engine.
  * Written in warm, clear, reassuring Italian tailored for everyday accessibility
@@ -1722,6 +2030,9 @@ export function generateDeterministicGuidance(params: {
     q.includes('piano alimentare') ||
     q.includes('menu settimanale') ||
     q.includes('rotazione') ||
+    isRecipeCatalogCountQuery(q) ||
+    isLiveWeeklyPlanQuery(q) ||
+    isRecipeSearchQuery(q) ||
     q.includes('idrata') ||
     (q.includes('acqua') &&
       (q.includes('bere') ||
@@ -1872,6 +2183,28 @@ export function generateDeterministicGuidance(params: {
         hasHypertension,
       });
     }
+  }
+
+  // =========================================================================
+  // 2d. 524-RECIPE MEDITERRANEAN CATALOG & SYNCED WEEKLY MENU HANDLER
+  // =========================================================================
+  if (isLiveWeeklyPlanQuery(q)) {
+    return buildLiveWeeklyPlanReply({
+      q,
+      profile,
+      energyProfile,
+      savedPrefs: loadWeeklyPlanPrefsFromStorage(),
+      savedOverrides: loadWeeklyPlanOverridesFromStorage(),
+    });
+  }
+
+  if (isRecipeCatalogCountQuery(q) || isRecipeSearchQuery(q)) {
+    return buildRecipeCatalogAndSearchReply({
+      q,
+      profile,
+      energyProfile,
+      savedPrefs: loadWeeklyPlanPrefsFromStorage(),
+    });
   }
 
   // =========================================================================
@@ -2383,6 +2716,14 @@ export function generateDeterministicGuidance(params: {
         ? '1 uovo strapazzato/sodo oppure avocado schiacciato con limone e semi'
         : '1 uovo (sodo o in padella antiaderente) oppure ricotta fresca con erba cipollina';
 
+    const savoryRecipes = searchWeeklyRecipes({
+      slot: 'colazione',
+      savoryOnly: true,
+      profile,
+      prefs: loadWeeklyPlanPrefsFromStorage(),
+      limit: 2,
+    }).recipes;
+
     return {
       reply: [
         'La colazione salata è un’ottima scelta: dà molta sazietà e mantiene la glicemia molto stabile tutta la mattina!',
@@ -2390,6 +2731,11 @@ export function generateDeterministicGuidance(params: {
         `• Proteina leggera: ${proteinIdea}`,
         '• Tocco fresco: pomodorini, rucola o qualche fettina di avocado + un filo di olio EVO.',
         '• Da bere: tè verde, tisana, caffè senza zucchero o acqua.',
+        savoryRecipes.length > 0
+          ? `\nDal tuo ricettario mediterraneo (${getWeeklyRecipeCatalogStats().breakfasts} colazioni):\n${savoryRecipes
+              .map((r) => formatRecipeBullet(r, energyProfile))
+              .join('\n')}`
+          : '',
         hasHypertension
           ? '\nNota per la pressione: evita salumi, formaggi molto salati e salmone affumicato nella colazione di tutti i giorni.'
           : '',
@@ -2884,36 +3230,16 @@ export function generateDeterministicGuidance(params: {
     q.includes('schema settimanale') ||
     (q.includes('larn') && (q.includes('piano') || q.includes('settiman') || q.includes('menu') || q.includes('dieta')))
   ) {
-    const livePlan = generateWeeklyMealPlan(
+    return buildLiveWeeklyPlanReply({
+      q,
       profile,
-      energyProfile ?? DEFAULT_ENERGY_PROFILE,
-      DEFAULT_WEEKLY_PLAN_PREFS,
-    );
-    const rotationText = livePlan.rotationSummary
-      .filter((r) => r.id !== 'verdure')
-      .map((r) => `${r.label}: ${r.actualCount}x`)
-      .join(' · ');
-    const day1 = livePlan.days[0];
-    const d1Lunch = day1?.meals.find((m) => m.slot === 'pranzo');
-    const d1Dinner = day1?.meals.find((m) => m.slot === 'cena');
-
-    return {
-      reply: [
-        'Ho già pronto il tuo Piano settimanale LARN & CREA 2018 calibrato automaticamente sui tuoi obiettivi e allergeni del Profilo:',
-        `• Media giornaliera stimata: ~${livePlan.avgDailyKcal} kcal · Carboidrati ${livePlan.avgDailyCarbs}g · Fibre ${livePlan.avgDailyFiber}g · Proteine ${livePlan.avgDailyProtein}g.`,
-        `• Rotazione proteica 7 giorni (14 pasti principali): ${rotationText} (con verdure a pranzo e cena ogni giorno).`,
-        d1Lunch && d1Dinner
-          ? `• Esempio Lunedì: a pranzo "${d1Lunch.title}" · a cena "${d1Dinner.title}".`
-          : '',
-        '\nApri la scheda "Diario" → "Piano settimanale LARN" per vedere tutti i 7 giorni, rigenerare la rotazione, escludere alimenti sgraditi, cambiare singoli piatti o consultare la lista della spesa pronta.',
-      ]
-        .filter(Boolean)
-        .join('\n'),
-      allergenAlert: '',
-    };
+      energyProfile,
+      savedPrefs: loadWeeklyPlanPrefsFromStorage(),
+      savedOverrides: loadWeeklyPlanOverridesFromStorage(),
+    });
   }
 
-  // 9. Balanced CREA plate & meal ideas (breakfast / lunch / dinner)
+  // 9. Balanced CREA plate & meal ideas (breakfast / lunch / dinner) powered by 524-recipe catalog
   if (
     q.includes('piatto unico') ||
     q.includes('crea') ||
@@ -2925,6 +3251,45 @@ export function generateDeterministicGuidance(params: {
     q.includes('mangiare') ||
     q.includes('menu')
   ) {
+    const savedPrefs = loadWeeklyPlanPrefsFromStorage();
+    const stats = getWeeklyRecipeCatalogStats();
+
+    if (q.includes('colazion')) {
+      const bfMatches = searchWeeklyRecipes({
+        slot: 'colazione',
+        profile,
+        prefs: savedPrefs,
+        limit: 3,
+      });
+
+      return {
+        reply: [
+          `Ecco 3 idee varie per la tua colazione dal catalogo mediterraneo (${stats.breakfasts} colazioni, filtrate sui tuoi allergeni e preferenze):`,
+          ...bfMatches.recipes.map((r) => formatRecipeBullet(r, energyProfile)),
+          '\nSe preferisci una colazione salata o con un ingrediente preciso, scrivimi ad esempio "ricette colazione con kefir" o "colazione salata".',
+        ].join('\n'),
+        allergenAlert: '',
+      };
+    }
+
+    const mealMatches = searchWeeklyRecipes({
+      slot: 'pranzo',
+      profile,
+      prefs: savedPrefs,
+      limit: 3,
+    });
+
+    if (mealMatches.recipes.length > 0) {
+      return {
+        reply: [
+          `Ecco 3 idee per un Piatto Unico Mediterraneo dal catalogo da ${stats.total} ricette (già filtrate su allergeni e preferenze):`,
+          ...mealMatches.recipes.map((r) => formatRecipeBullet(r, energyProfile)),
+          '\nRegola d’oro CREA: metà piatto di verdure, un quarto di cereali integrali, un quarto di proteine sane e 1 cucchiaio di olio EVO a crudo.',
+        ].join('\n'),
+        allergenAlert: '',
+      };
+    }
+
     const safeGrain =
       safeFoods.find((f) => f.category === 'Cereali integrali e Pasta') ||
       OFFLINE_CREA_FOODS.find((f) => f.id === 'riso_venere_integrale')!;
@@ -2933,31 +3298,6 @@ export function generateDeterministicGuidance(params: {
       safeFoods.find((f) => f.category === 'Pesce e Proteine') ||
       OFFLINE_CREA_FOODS.find((f) => f.id === 'petto_pollo_tacchino')!;
     const safeVeg = safeFoods.find((f) => f.category === 'Verdure e Ortaggi')!;
-
-    if (q.includes('colazion')) {
-      const dairyOrAlt = safeFoods.find((f) => f.category === 'Latte e Derivati');
-      const fruit =
-        safeFoods.find((f) => f.id === 'frutti_di_bosco') ||
-        safeFoods.find((f) => f.category === 'Frutta fresca');
-      const nuts = safeFoods.find((f) => f.id === 'noci_sgusciate' || f.id === 'mandorle_naturali');
-      const carb = safeFoods.find((f) => f.id === 'avena_fiocchi' || f.id === 'grano_saraceno') || safeGrain;
-
-      return {
-        reply: [
-          'Un’idea semplice e nutriente per la tua colazione (filtrata sui tuoi allergeni):',
-          `• Base di cereali integrali: ${carb.name} (${carb.creaPortionLabel})`,
-          dairyOrAlt
-            ? `• Proteine leggere: ${dairyOrAlt.name} (${dairyOrAlt.creaPortionLabel})`
-            : '• Proteine leggere senza lattosio: yogurt di soia al naturale senza zuccheri oppure un uovo',
-          fruit ? `• Frutta fresca: ${fruit.name}` : '',
-          nuts ? `• Grassi buoni: 3–4 ${nuts.name.toLowerCase()}` : '',
-          '\nTi dà energia dolce e costante per tutta la mattina senza picchi di zucchero. (Se preferisci, chiedimi "colazione salata" per un’alternativa!)',
-        ]
-          .filter(Boolean)
-          .join('\n'),
-        allergenAlert: '',
-      };
-    }
 
     const proteinChoice = q.includes('cena') || q.includes('stasera') ? safeProtein : safeLegume || safeProtein;
     const totalCarbs = round1(
